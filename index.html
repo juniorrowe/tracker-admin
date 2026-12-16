@@ -197,7 +197,18 @@ function fmtDate(d) {
 
 function addressSummary(addr) {
   if (!addr) return "";
-  if (typeof addr === "string") return addr;
+  if (typeof addr === "string") {
+    try {
+      const parsed = JSON.parse(addr);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        addr = parsed;
+      } else {
+        return addr;
+      }
+    } catch (e) {
+      return addr;
+    }
+  }
   const parts = [addr.city, addr.state].filter(Boolean);
   return parts.length ? parts.join(", ") : (addr.street || "");
 }
