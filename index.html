@@ -33,7 +33,7 @@
     box-shadow: 0 2px 8px rgba(0,0,0,0.25);
   }
   label { display: block; font-size: 0.9rem; color: var(--muted); margin: 14px 0 6px; }
-  input[type=text], input[type=password] {
+  input[type=text], input[type=password], input[type=number], input[type=date], select {
     width: 100%;
     padding: 14px;
     font-size: 1.1rem;
@@ -42,6 +42,9 @@
     background: var(--card2);
     color: var(--text);
   }
+  select { -webkit-appearance: none; appearance: none; }
+  .field-row { display: flex; gap: 10px; }
+  .field-row > div { flex: 1; min-width: 0; }
   button {
     width: 100%;
     padding: 15px;
@@ -56,7 +59,14 @@
   }
   button:active { opacity: 0.8; }
   button.secondary { background: var(--card2); color: var(--text); }
+  button.danger { background: #5a1f23; color: #ffb4b4; }
   button:disabled { opacity: 0.5; }
+  .actions-row { display: flex; gap: 10px; margin-top: 16px; }
+  .actions-row button { margin-top: 0; }
+  .trip-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .trip-actions button { width: auto; margin: 0; padding: 8px 12px; font-size: 0.82rem; }
+  .add-trip-row { text-align: center; margin: 6px 0 14px; }
+  .add-trip-row button { width: auto; padding: 10px 20px; margin-top: 0; }
   .error {
     background: #3a1f23;
     color: #ffb4b4;
@@ -124,6 +134,17 @@ let trips = [];
 let tripsLoading = false;
 let tripsError = null;
 let busy = false;
+let view = "home"; // "home" | "add-trip"
+let driverNames = [];
+let driverNamesLoading = false;
+
+// Mirrors the database's staff_has_right() exactly: missing/empty rights
+// means full access (a legacy/first account), same as the desktop app.
+function hasRight(category, action) {
+  const rights = session && session.rights;
+  if (!rights || Object.keys(rights).length === 0) return true;
+  return !!((rights[category] || {})[action]);
+}
 
 const SESSION_KEY = "admin_session";
 
@@ -226,6 +247,153 @@ async function fetchTrips() {
   render();
 }
 
+async function fetchDriverNames() {
+  driverNamesLoading = true;
+  render();
+  try {
+    driverNames = (await callRpc("staff_list_driver_names", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    driverNames = [];
+  }
+  driverNamesLoading = false;
+  render();
+}
+
+function openAddTrip() {
+  view = "add-trip";
+  render();
+  fetchDriverNames();
+}
+
+function closeAddTrip() {
+  view = "home";
+  render();
+}
+
+async function submitAddTrip() {
+  if (busy) return;
+  const val = (id) => document.getElementById(id).value.trim();
+  const errBox = document.getElementById("add-trip-error");
+  errBox.classList.remove("show");
+
+  const customer = val("at-customer");
+  const driverName = val("at-driver");
+  const trailer = val("at-trailer");
+  const trailerSize = val("at-trailer-size");
+  const pickupDate = val("at-pickup-date");
+  const pickupTime = val("at-pickup-time");
+  const deliveryDate = val("at-delivery-date");
+  const deliveryTime = val("at-delivery-time");
+  const originStreet = val("at-origin-street");
+  const originCity = val("at-origin-city");
+  const originState = val("at-origin-state");
+  const destStreet = val("at-dest-street");
+  const destCity = val("at-dest-city");
+  const destState = val("at-dest-state");
+  const miles = val("at-miles");
+  const rate = val("at-rate");
+
+  if (!driverName) {
+    errBox.textContent = "Please pick a driver.";
+    errBox.classList.add("show");
+    return;
+  }
+  if (!pickupDate || !originCity || !destCity) {
+    errBox.textContent = "Please fill in at least the pickup date and the origin and destination cities.";
+    errBox.classList.add("show");
+    return;
+  }
+  const milesNum = parseFloat(miles);
+  if (!miles || isNaN(milesNum) || milesNum <= 0) {
+    errBox.textContent = "Please enter miles greater than zero.";
+    errBox.classList.add("show");
+    return;
+  }
+  const rateNum = parseFloat(rate);
+  if (!rate || isNaN(rateNum) || rateNum <= 0) {
+    errBox.textContent = "Please enter a rate greater than zero.";
+    errBox.classList.add("show");
+    return;
+  }
+
+  busy = true;
+  const btn = document.getElementById("btn-save-trip");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  try {
+    await callRpc("staff_add_trip", {
+      p_name: session.name,
+      p_password: session.password,
+      p_customer: customer,
+      p_driver_name: driverName,
+      p_trailer: trailer,
+      p_trailer_size: trailerSize,
+      p_pickup_date: pickupDate,
+      p_pickup_time: pickupTime,
+      p_delivery_date: deliveryDate || pickupDate,
+      p_delivery_time: deliveryTime,
+      p_origin: JSON.stringify({ street: originStreet, city: originCity, state: originState }),
+      p_destination: JSON.stringify({ street: destStreet, city: destCity, state: destState }),
+      p_miles: milesNum,
+      p_rate: rateNum
+    });
+    view = "home";
+    render();
+    fetchTrips();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false;
+    btn.textContent = "Save trip";
+  }
+  busy = false;
+}
+
+async function doAddExpense(tripId) {
+  if (busy) return;
+  const answer = window.prompt("How much was this fuel or expense receipt for?");
+  if (!answer) return;
+  const amount = parseFloat(answer);
+  if (isNaN(amount) || amount <= 0) {
+    window.alert("Please enter an amount greater than zero.");
+    return;
+  }
+  busy = true;
+  try {
+    await callRpc("staff_add_expense", { p_name: session.name, p_password: session.password, p_trip_id: tripId, p_amount: amount });
+    fetchTrips();
+  } catch (e) {
+    window.alert(e.message);
+  }
+  busy = false;
+}
+
+async function doCancelTrip(tripId) {
+  if (busy) return;
+  if (!window.confirm("Cancel this trip? The driver will see it as cancelled.")) return;
+  busy = true;
+  try {
+    await callRpc("staff_cancel_trip", { p_name: session.name, p_password: session.password, p_trip_id: tripId });
+    fetchTrips();
+  } catch (e) {
+    window.alert(e.message);
+  }
+  busy = false;
+}
+
+async function doDeleteTrip(tripId) {
+  if (busy) return;
+  if (!window.confirm("Delete this trip? This can't be undone.")) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_trip", { p_name: session.name, p_password: session.password, p_trip_id: tripId });
+    fetchTrips();
+  } catch (e) {
+    window.alert(e.message);
+  }
+  busy = false;
+}
+
 function render() {
   const app = document.getElementById("app");
   app.innerHTML = "";
@@ -298,6 +466,7 @@ async function doLogin() {
 
 function logout() {
   session = null;
+  view = "home";
   clearSession();
   render();
 }
@@ -330,6 +499,13 @@ function renderRightsCard() {
 function renderTripCard(t) {
   const originSummary = addressSummary(t.origin);
   const destSummary = addressSummary(t.destination);
+  const canChange = hasRight("Trip", "change");
+  const canDelete = hasRight("Trip", "delete");
+  const canCancel = canChange && t.status !== "cancelled" && t.status !== "delivered";
+  const actions = [];
+  if (canChange) actions.push(`<button class="secondary" data-action="expense" data-trip="${t.trip_id}">Add expense</button>`);
+  if (canCancel) actions.push(`<button class="secondary" data-action="cancel" data-trip="${t.trip_id}">Cancel</button>`);
+  if (canDelete) actions.push(`<button class="danger" data-action="delete" data-trip="${t.trip_id}">Delete</button>`);
   return `
     <div class="trip-card">
       <div class="trip-head">
@@ -344,8 +520,10 @@ function renderTripCard(t) {
         ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
         ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
         ${t.rate ? " · $" + escapeHtml(String(t.rate)) + "/mi" : ""}
+        ${t.expenses ? " · $" + escapeHtml(String(t.expenses)) + " expenses" : ""}
         ${t.trailer ? " · " + escapeHtml(t.trailer) + (t.trailer_size ? " " + escapeHtml(t.trailer_size) : "") : ""}
       </div>
+      ${actions.length ? `<div class="trip-actions">${actions.join("")}</div>` : ""}
     </div>
   `;
 }
@@ -372,6 +550,87 @@ function renderTripsSection() {
   `;
 }
 
+function renderAddTripForm() {
+  const driverOptions = driverNamesLoading
+    ? `<option value="">Loading drivers…</option>`
+    : (driverNames.length
+        ? driverNames.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")
+        : `<option value="">No drivers found</option>`);
+  return `
+    <div class="card">
+      <label for="at-driver">Driver</label>
+      <select id="at-driver">${driverOptions}</select>
+
+      <label for="at-customer">Customer</label>
+      <input type="text" id="at-customer" placeholder="Customer name">
+
+      <div class="field-row">
+        <div>
+          <label for="at-trailer">Trailer</label>
+          <input type="text" id="at-trailer" placeholder="e.g. Dry Van">
+        </div>
+        <div>
+          <label for="at-trailer-size">Size</label>
+          <input type="text" id="at-trailer-size" placeholder="e.g. 53ft">
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div>
+          <label for="at-pickup-date">Pickup date</label>
+          <input type="date" id="at-pickup-date">
+        </div>
+        <div>
+          <label for="at-pickup-time">Pickup time</label>
+          <input type="text" id="at-pickup-time" placeholder="e.g. 0800">
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div>
+          <label for="at-delivery-date">Delivery date</label>
+          <input type="date" id="at-delivery-date">
+        </div>
+        <div>
+          <label for="at-delivery-time">Delivery time</label>
+          <input type="text" id="at-delivery-time" placeholder="e.g. 1700">
+        </div>
+      </div>
+
+      <label>Origin</label>
+      <input type="text" id="at-origin-street" placeholder="Street">
+      <div class="field-row" style="margin-top:8px">
+        <div><input type="text" id="at-origin-city" placeholder="City"></div>
+        <div><input type="text" id="at-origin-state" placeholder="State/Province"></div>
+      </div>
+
+      <label>Destination</label>
+      <input type="text" id="at-dest-street" placeholder="Street">
+      <div class="field-row" style="margin-top:8px">
+        <div><input type="text" id="at-dest-city" placeholder="City"></div>
+        <div><input type="text" id="at-dest-state" placeholder="State/Province"></div>
+      </div>
+
+      <div class="field-row">
+        <div>
+          <label for="at-miles">Miles</label>
+          <input type="number" id="at-miles" placeholder="0">
+        </div>
+        <div>
+          <label for="at-rate">Rate per mile</label>
+          <input type="number" id="at-rate" step="0.01" placeholder="0.00">
+        </div>
+      </div>
+
+      <div class="error" id="add-trip-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-trip" class="secondary">Cancel</button>
+        <button id="btn-save-trip">Save trip</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderHome() {
   const wrap = el(`
     <div>
@@ -381,14 +640,34 @@ function renderHome() {
       </div>
       <h1>Trips</h1>
       ${renderRightsCard()}
-      <div class="refresh-row"><button id="btn-refresh">Refresh</button></div>
-      ${renderTripsSection()}
+      ${view === "add-trip"
+        ? renderAddTripForm()
+        : `
+          ${hasRight("Trip", "add") ? `<div class="add-trip-row"><button id="btn-add-trip">+ Add trip</button></div>` : ""}
+          <div class="refresh-row"><button id="btn-refresh">Refresh</button></div>
+          ${renderTripsSection()}
+        `
+      }
     </div>
   `);
   wrap.querySelector("#btn-logout").addEventListener("click", logout);
-  wrap.querySelector("#btn-refresh").addEventListener("click", fetchTrips);
-  const retryBtn = wrap.querySelector("#btn-retry-trips");
-  if (retryBtn) retryBtn.addEventListener("click", fetchTrips);
+
+  if (view === "add-trip") {
+    wrap.querySelector("#btn-cancel-trip").addEventListener("click", closeAddTrip);
+    wrap.querySelector("#btn-save-trip").addEventListener("click", submitAddTrip);
+  } else {
+    const addBtn = wrap.querySelector("#btn-add-trip");
+    if (addBtn) addBtn.addEventListener("click", openAddTrip);
+    wrap.querySelector("#btn-refresh").addEventListener("click", fetchTrips);
+    const retryBtn = wrap.querySelector("#btn-retry-trips");
+    if (retryBtn) retryBtn.addEventListener("click", fetchTrips);
+    wrap.querySelectorAll("[data-action]").forEach((btn) => {
+      const tripId = parseInt(btn.dataset.trip, 10);
+      if (btn.dataset.action === "expense") btn.addEventListener("click", () => doAddExpense(tripId));
+      if (btn.dataset.action === "cancel") btn.addEventListener("click", () => doCancelTrip(tripId));
+      if (btn.dataset.action === "delete") btn.addEventListener("click", () => doDeleteTrip(tripId));
+    });
+  }
   return wrap;
 }
 
