@@ -81,6 +81,35 @@
   .yes { color: var(--green); text-align: center; }
   .no { color: #4a5a72; text-align: center; }
   .note { font-size: 0.9rem; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+  details.rights-card summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+  .trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .trip-head .customer { font-size: 1.05rem; font-weight: 700; }
+  .trip-head .driver { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+  .badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .badge.assigned { background: #30415c; color: #cfe0ff; }
+  .badge.confirmed { background: #5a3d0f; color: #ffd48a; }
+  .badge.arrived_pickup { background: #0f4a3d; color: #8affd4; }
+  .badge.picked_up { background: #3d2a5a; color: #ddb8ff; }
+  .badge.arrived_delivery { background: #4a0f3a; color: #ff8ad4; }
+  .badge.delivered { background: #163f24; color: #8ff0ac; }
+  .badge.cancelled { background: #3a1f23; color: #ffb4b4; }
+  .route { margin-top: 10px; font-size: 0.95rem; }
+  .route .arrow { color: var(--muted); margin: 0 6px; }
+  .meta { margin-top: 8px; font-size: 0.85rem; color: var(--muted); }
+  .trip-card { border-top: 1px solid #2c3b54; padding-top: 14px; margin-top: 14px; }
+  .trip-card:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+  .refresh-row { text-align: center; margin: 6px 0 4px; }
+  .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; background: var(--card2); margin-top: 0; }
+  .spin { text-align: center; color: var(--muted); padding: 20px; font-size: 0.95rem; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 </style>
 </head>
 <body>
@@ -91,6 +120,9 @@ const SUPABASE_URL = "https://ttmgkpqhgcjivhgwcufq.supabase.co";
 const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
 
 let session = null; // { name, password, rights }
+let trips = [];
+let tripsLoading = false;
+let tripsError = null;
 let busy = false;
 
 const SESSION_KEY = "admin_session";
@@ -142,6 +174,45 @@ async function callRpc(fn, params) {
   }
   const text = await res.text();
   return text ? JSON.parse(text) : null;
+}
+
+function statusLabel(s) {
+  return {
+    assigned: "Needs driver confirmation",
+    confirmed: "Confirmed",
+    arrived_pickup: "Arrived at pickup",
+    picked_up: "Picked up — en route",
+    arrived_delivery: "Arrived at delivery",
+    delivered: "Delivered",
+    cancelled: "Cancelled"
+  }[s] || s;
+}
+
+function fmtDate(d) {
+  if (!d) return "";
+  const dt = new Date(d + "T00:00:00");
+  if (isNaN(dt)) return d;
+  return dt.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+function addressSummary(addr) {
+  if (!addr) return "";
+  if (typeof addr === "string") return addr;
+  const parts = [addr.city, addr.state].filter(Boolean);
+  return parts.length ? parts.join(", ") : (addr.street || "");
+}
+
+async function fetchTrips() {
+  tripsLoading = true;
+  tripsError = null;
+  render();
+  try {
+    trips = (await callRpc("staff_list_trips", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    tripsError = e.message;
+  }
+  tripsLoading = false;
+  render();
 }
 
 function render() {
@@ -204,6 +275,7 @@ async function doLogin() {
     session = { name, password, rights: result.rights || {} };
     saveSession(session);
     render();
+    fetchTrips();
   } catch (e) {
     errBox.textContent = e.message;
     errBox.classList.add("show");
@@ -219,7 +291,7 @@ function logout() {
   render();
 }
 
-function renderHome() {
+function renderRightsCard() {
   const cats = Object.keys(session.rights || {});
   const rows = cats.map((cat) => {
     const r = session.rights[cat] || {};
@@ -230,34 +302,88 @@ function renderHome() {
       <div class="${r.delete ? "yes" : "no"}">${r.delete ? "✓" : "—"}</div>
     `;
   }).join("");
+  return `
+    <details class="rights-card">
+      <summary>Your access</summary>
+      <div class="rights-grid">
+        <div></div>
+        <div class="head">Add</div>
+        <div class="head">Change</div>
+        <div class="head">Delete</div>
+        ${rows || '<div class="note">No specific rights are set for this login — it has full access.</div>'}
+      </div>
+    </details>
+  `;
+}
+
+function renderTripCard(t) {
+  const originSummary = addressSummary(t.origin);
+  const destSummary = addressSummary(t.destination);
+  return `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div>
+          <div class="customer">${escapeHtml(t.customer || "Trip #" + t.trip_id)}</div>
+          <div class="driver">${escapeHtml(t.driver_name || "Unassigned")}</div>
+        </div>
+        <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
+      </div>
+      ${(originSummary || destSummary) ? `<div class="route">${escapeHtml(originSummary)}<span class="arrow">→</span>${escapeHtml(destSummary)}</div>` : ""}
+      <div class="meta">
+        ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
+        ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
+        ${t.rate ? " · $" + escapeHtml(String(t.rate)) + "/mi" : ""}
+        ${t.trailer ? " · " + escapeHtml(t.trailer) + (t.trailer_size ? " " + escapeHtml(t.trailer_size) : "") : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderTripsSection() {
+  if (tripsLoading) {
+    return `<div class="card"><div class="spin">Loading trips…</div></div>`;
+  }
+  if (tripsError) {
+    return `
+      <div class="card">
+        <div class="error show">${escapeHtml(tripsError)}</div>
+        <button id="btn-retry-trips" class="secondary">Try Again</button>
+      </div>
+    `;
+  }
+  if (!trips.length) {
+    return `<div class="card"><div class="empty">No trips yet.</div></div>`;
+  }
+  return `
+    <div class="card">
+      ${trips.map(renderTripCard).join("")}
+    </div>
+  `;
+}
+
+function renderHome() {
   const wrap = el(`
     <div>
       <div class="topbar">
         <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong></div>
         <button id="btn-logout">Log Out</button>
       </div>
-      <h1>Tracker Admin</h1>
-      <div class="card">
-        <div class="note">You're logged in with the same login this person already uses on the desktop program. This confirms logins are synced correctly.</div>
-        <div class="rights-grid">
-          <div></div>
-          <div class="head">Add</div>
-          <div class="head">Change</div>
-          <div class="head">Delete</div>
-          ${rows || '<div class="note">No specific rights are set for this login — it has full access.</div>'}
-        </div>
-      </div>
-      <div class="card">
-        <div class="note">Trip lists, adding/editing trips, and everything else the desktop program does are being built next and will appear here.</div>
-      </div>
+      <h1>Trips</h1>
+      ${renderRightsCard()}
+      <div class="refresh-row"><button id="btn-refresh">Refresh</button></div>
+      ${renderTripsSection()}
     </div>
   `);
   wrap.querySelector("#btn-logout").addEventListener("click", logout);
+  wrap.querySelector("#btn-refresh").addEventListener("click", fetchTrips);
+  const retryBtn = wrap.querySelector("#btn-retry-trips");
+  if (retryBtn) retryBtn.addEventListener("click", fetchTrips);
   return wrap;
 }
 
 session = loadSession();
 render();
+if (session) fetchTrips();
 </script>
 </body>
 </html>
