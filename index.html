@@ -634,7 +634,7 @@ function renderAddTripForm() {
   const rateOptions = rateListLoading
     ? `<option value="">Loading…</option>`
     : (rateList.length
-        ? rateList.map((r) => `<option value="${escapeHtml(r)}">$${Number(r).toFixed(2)}</option>`).join("")
+        ? `<option value="">Select a rate…</option>` + rateList.map((r) => `<option value="${escapeHtml(r)}">$${Number(r).toFixed(2)}</option>`).join("")
         : `<option value="">No rates set up yet</option>`);
   return `
     <div class="card">
