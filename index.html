@@ -137,6 +137,12 @@ let busy = false;
 let view = "home"; // "home" | "add-trip"
 let driverNames = [];
 let driverNamesLoading = false;
+let customerList = [];
+let customerListLoading = false;
+let equipmentTypes = [];
+let equipmentTypesLoading = false;
+let equipmentSizes = [];
+let equipmentSizesLoading = false;
 
 // Mirrors the database's staff_has_right() exactly: missing/empty rights
 // means full access (a legacy/first account), same as the desktop app.
@@ -259,10 +265,49 @@ async function fetchDriverNames() {
   render();
 }
 
+async function fetchCustomerList() {
+  customerListLoading = true;
+  render();
+  try {
+    customerList = (await callRpc("staff_list_customers", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    customerList = [];
+  }
+  customerListLoading = false;
+  render();
+}
+
+async function fetchEquipmentTypes() {
+  equipmentTypesLoading = true;
+  render();
+  try {
+    equipmentTypes = (await callRpc("staff_list_equipment_types", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    equipmentTypes = [];
+  }
+  equipmentTypesLoading = false;
+  render();
+}
+
+async function fetchEquipmentSizes() {
+  equipmentSizesLoading = true;
+  render();
+  try {
+    equipmentSizes = (await callRpc("staff_list_equipment_sizes", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    equipmentSizes = [];
+  }
+  equipmentSizesLoading = false;
+  render();
+}
+
 function openAddTrip() {
   view = "add-trip";
   render();
   fetchDriverNames();
+  fetchCustomerList();
+  fetchEquipmentTypes();
+  fetchEquipmentSizes();
 }
 
 function closeAddTrip() {
@@ -556,22 +601,37 @@ function renderAddTripForm() {
     : (driverNames.length
         ? driverNames.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")
         : `<option value="">No drivers found</option>`);
+  const customerOptions = `<option value="">No customer</option>` + (
+    customerListLoading
+      ? `<option value="" disabled>Loading customers…</option>`
+      : customerList.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")
+  );
+  const trailerOptions = equipmentTypesLoading
+    ? `<option value="">Loading…</option>`
+    : (equipmentTypes.length
+        ? `<option value=""></option>` + equipmentTypes.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")
+        : `<option value="">None set up yet</option>`);
+  const sizeOptions = equipmentSizesLoading
+    ? `<option value="">Loading…</option>`
+    : (equipmentSizes.length
+        ? `<option value=""></option>` + equipmentSizes.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")
+        : `<option value="">None set up yet</option>`);
   return `
     <div class="card">
       <label for="at-driver">Driver</label>
       <select id="at-driver">${driverOptions}</select>
 
       <label for="at-customer">Customer</label>
-      <input type="text" id="at-customer" placeholder="Customer name">
+      <select id="at-customer">${customerOptions}</select>
 
       <div class="field-row">
         <div>
           <label for="at-trailer">Trailer</label>
-          <input type="text" id="at-trailer" placeholder="e.g. Dry Van">
+          <select id="at-trailer">${trailerOptions}</select>
         </div>
         <div>
           <label for="at-trailer-size">Size</label>
-          <input type="text" id="at-trailer-size" placeholder="e.g. 53ft">
+          <select id="at-trailer-size">${sizeOptions}</select>
         </div>
       </div>
 
