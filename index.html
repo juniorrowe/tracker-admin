@@ -120,6 +120,12 @@
   .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; background: var(--card2); margin-top: 0; }
   .spin { text-align: center; color: var(--muted); padding: 20px; font-size: 0.95rem; }
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+  .pay-summary-row { display: flex; gap: 10px; }
+  .pay-summary-row > div { flex: 1; text-align: center; }
+  .pay-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
+  .pay-value { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+  .pay-value.profit { color: var(--green); }
+  .pay-note { text-align: center; font-size: 0.82rem; color: var(--muted); margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -240,6 +246,38 @@ function addressSummary(addr) {
   }
   const parts = [addr.city, addr.state].filter(Boolean);
   return parts.length ? parts.join(", ") : (addr.street || "");
+}
+
+function computeTripTotals(list) {
+  const active = list.filter((t) => t.status !== "cancelled");
+  let miles = 0, pay = 0, expenses = 0;
+  for (const t of active) {
+    const m = Number(t.miles) || 0;
+    const r = Number(t.rate) || 0;
+    pay += m * r;
+    miles += m;
+    expenses += Number(t.expenses) || 0;
+  }
+  return { count: active.length, miles, pay, expenses, profit: pay - expenses };
+}
+
+function fmtMoney(n) {
+  return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function renderPaySummary(list) {
+  const totals = computeTripTotals(list);
+  if (!totals.count) return "";
+  return `
+    <div class="card pay-summary">
+      <div class="pay-summary-row">
+        <div><div class="pay-label">Pay</div><div class="pay-value">${fmtMoney(totals.pay)}</div></div>
+        <div><div class="pay-label">Expenses</div><div class="pay-value">${fmtMoney(totals.expenses)}</div></div>
+        <div><div class="pay-label">Profit</div><div class="pay-value profit">${fmtMoney(totals.profit)}</div></div>
+      </div>
+      <div class="pay-note">${totals.count} active trip${totals.count === 1 ? "" : "s"} · ${totals.miles.toLocaleString(undefined, { maximumFractionDigits: 1 })} mi</div>
+    </div>
+  `;
 }
 
 async function fetchTrips() {
@@ -630,6 +668,7 @@ function renderTripsSection() {
     return `<div class="card"><div class="empty">No trips yet.</div></div>`;
   }
   return `
+    ${renderPaySummary(trips)}
     <div class="card">
       ${trips.map(renderTripCard).join("")}
     </div>
