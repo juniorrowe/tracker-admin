@@ -93,6 +93,7 @@
   .note { font-size: 0.9rem; color: var(--muted); margin-top: 14px; line-height: 1.5; }
   details.rights-card summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
   .trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .badge-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .trip-head .customer { font-size: 1.05rem; font-weight: 700; }
   .trip-head .driver { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
   .badge {
@@ -111,6 +112,7 @@
   .badge.arrived_delivery { background: #4a0f3a; color: #ff8ad4; }
   .badge.delivered { background: #163f24; color: #8ff0ac; }
   .badge.cancelled { background: #3a1f23; color: #ffb4b4; }
+  .badge.invoiced { background: #1c3a5a; color: #9cd0ff; }
   .route { margin-top: 10px; font-size: 0.95rem; }
   .route .arrow { color: var(--muted); margin: 0 6px; }
   .meta { margin-top: 8px; font-size: 0.85rem; color: var(--muted); }
@@ -504,6 +506,18 @@ async function viewDeliveryBill(tripId, billPath) {
   busy = false;
 }
 
+async function doSetInvoiced(tripId, invoiced) {
+  if (busy) return;
+  busy = true;
+  try {
+    await callRpc("staff_set_trip_invoiced", { p_name: session.name, p_password: session.password, p_trip_id: tripId, p_invoiced: invoiced });
+    fetchTrips();
+  } catch (e) {
+    window.alert(e.message);
+  }
+  busy = false;
+}
+
 async function doDeleteTrip(tripId) {
   if (busy) return;
   if (!window.confirm("Delete this trip? This can't be undone.")) return;
@@ -628,6 +642,7 @@ function renderTripCard(t) {
   const actions = [];
   if (t.status === "delivered" && t.bill_path) actions.push(`<button class="secondary" data-action="view-bill" data-trip="${t.trip_id}">View delivery bill</button>`);
   if (canChange) actions.push(`<button class="secondary" data-action="expense" data-trip="${t.trip_id}">Add expense</button>`);
+  if (canChange) actions.push(`<button class="secondary" data-action="toggle-invoiced" data-trip="${t.trip_id}">${t.invoiced ? "Mark not invoiced" : "Mark invoiced"}</button>`);
   if (canCancel) actions.push(`<button class="secondary" data-action="cancel" data-trip="${t.trip_id}">Cancel</button>`);
   if (canDelete) actions.push(`<button class="danger" data-action="delete" data-trip="${t.trip_id}">Delete</button>`);
   return `
@@ -637,7 +652,10 @@ function renderTripCard(t) {
           <div class="customer">${escapeHtml(t.customer || "Trip #" + t.trip_id)}</div>
           <div class="driver">${escapeHtml(t.driver_name || "Unassigned")}</div>
         </div>
-        <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
+        <div class="badge-group">
+          ${t.invoiced ? `<div class="badge invoiced">Invoiced</div>` : ""}
+          <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
+        </div>
       </div>
       ${(originSummary || destSummary) ? `<div class="route">${escapeHtml(originSummary)}<span class="arrow">→</span>${escapeHtml(destSummary)}</div>` : ""}
       <div class="meta">
@@ -813,6 +831,10 @@ function renderHome() {
         if (t && t.bill_path) viewDeliveryBill(tripId, t.bill_path);
       });
       if (btn.dataset.action === "expense") btn.addEventListener("click", () => doAddExpense(tripId));
+      if (btn.dataset.action === "toggle-invoiced") btn.addEventListener("click", () => {
+        const t = trips.find((x) => x.trip_id === tripId);
+        if (t) doSetInvoiced(tripId, !t.invoiced);
+      });
       if (btn.dataset.action === "cancel") btn.addEventListener("click", () => doCancelTrip(tripId));
       if (btn.dataset.action === "delete") btn.addEventListener("click", () => doDeleteTrip(tripId));
     });
