@@ -139,6 +139,8 @@ let driverNames = [];
 let driverNamesLoading = false;
 let customerList = [];
 let customerListLoading = false;
+let rateList = [];
+let rateListLoading = false;
 let equipmentTypes = [];
 let equipmentTypesLoading = false;
 let equipmentSizes = [];
@@ -277,6 +279,18 @@ async function fetchCustomerList() {
   render();
 }
 
+async function fetchRateList() {
+  rateListLoading = true;
+  render();
+  try {
+    rateList = (await callRpc("staff_list_rates", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) {
+    rateList = [];
+  }
+  rateListLoading = false;
+  render();
+}
+
 async function fetchEquipmentTypes() {
   equipmentTypesLoading = true;
   render();
@@ -306,6 +320,7 @@ function openAddTrip() {
   render();
   fetchDriverNames();
   fetchCustomerList();
+  fetchRateList();
   fetchEquipmentTypes();
   fetchEquipmentSizes();
 }
@@ -616,6 +631,11 @@ function renderAddTripForm() {
     : (equipmentSizes.length
         ? `<option value=""></option>` + equipmentSizes.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")
         : `<option value="">None set up yet</option>`);
+  const rateOptions = rateListLoading
+    ? `<option value="">Loading…</option>`
+    : (rateList.length
+        ? rateList.map((r) => `<option value="${escapeHtml(r)}">$${Number(r).toFixed(2)}</option>`).join("")
+        : `<option value="">No rates set up yet</option>`);
   return `
     <div class="card">
       <label for="at-driver">Driver</label>
@@ -678,7 +698,7 @@ function renderAddTripForm() {
         </div>
         <div>
           <label for="at-rate">Rate per mile</label>
-          <input type="number" id="at-rate" step="0.01" placeholder="0.00">
+          <select id="at-rate">${rateOptions}</select>
         </div>
       </div>
 
