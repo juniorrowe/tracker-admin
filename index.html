@@ -128,6 +128,20 @@
   .pay-value { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
   .pay-value.profit { color: var(--green); }
   .pay-note { text-align: center; font-size: 0.82rem; color: var(--muted); margin-top: 10px; }
+  .nav-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .nav-tab { width: auto; margin: 0; padding: 8px 14px; font-size: 0.85rem; background: var(--card2); color: var(--muted); }
+  .nav-tab.active { background: var(--accent); color: white; }
+  .checklist-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .checklist-row .item { flex: 2; display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+  .checklist-row .item input[type=checkbox] { width: auto; }
+  .checklist-row .due { flex: 1; }
+  .checkbox-label { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 0.95rem; }
+  .checkbox-label input[type=checkbox] { width: auto; }
+  .msg-bubble-row { margin: 10px 0; }
+  .msg-bubble-row.mine { text-align: right; }
+  .msg-bubble { display: inline-block; max-width: 80%; padding: 10px 12px; border-radius: 10px; text-align: left; font-size: 0.95rem; }
+  .msg-bubble.theirs { background: var(--card2); color: var(--text); }
+  .msg-bubble.mine { background: var(--accent); color: white; }
 </style>
 </head>
 <body>
@@ -140,6 +154,7 @@ const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
 let session = null; // { name, password, rights }
 let trips = [];
 let tripsLoading = false;
+let tripsLoaded = false;
 let tripsError = null;
 let busy = false;
 let view = "home"; // "home" | "add-trip"
@@ -153,6 +168,79 @@ let equipmentTypes = [];
 let equipmentTypesLoading = false;
 let equipmentSizes = [];
 let equipmentSizesLoading = false;
+
+// ----- Nav / sections beyond Trips -----
+const SECTIONS = [
+  { key: "trips", label: "Trips" },
+  { key: "scheduled", label: "Scheduled" },
+  { key: "equipment", label: "Equipment" },
+  { key: "customers", label: "Customers" },
+  { key: "rates", label: "Rates" },
+  { key: "employees", label: "Employees" },
+  { key: "drivers", label: "Drivers" },
+  { key: "messages", label: "Messages" },
+  { key: "activity", label: "Activity" }
+];
+let section = "trips";
+
+const EQUIPMENT_CHECK_ITEMS = ["Local Running Authority", "IFTA Fuel Tax", "NY HUT Fuel Tax", "Insurance", "US Running Authority", "KYU Fuel Tax", "Safety Inspection"];
+const EQUIPMENT_STATUSES = ["Active", "In Shop", "Out of Service"];
+
+let scheduledList = null, scheduledLoading = false, scheduledError = null, scheduledForm = null;
+let confirmTarget = null;
+
+let equipmentList = null, equipmentLoading = false, equipmentError = null, equipmentForm = null;
+
+let customersList = null, customersLoading = false, customersError = null, customerForm = null;
+
+let ratesAdminList = null, ratesAdminLoading = false, ratesAdminError = null;
+
+let employeesList = null, employeesLoading = false, employeesError = null, employeeForm = null;
+
+let driversList = null, driversLoading = false, driversError = null;
+
+let messageDriverNames = null, messageDriverNamesLoading = false;
+let selectedMessageDriver = null;
+let messagesList = null, messagesLoading = false, messagesError = null;
+let unreadCounts = {};
+
+let activityList = null, activityLoading = false, activityError = null;
+
+function newLocalId() {
+  return (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : (Date.now() + "-" + Math.random().toString(16).slice(2));
+}
+
+function resetSectionCaches() {
+  trips = []; tripsLoaded = false; tripsError = null;
+  scheduledList = null; scheduledError = null; scheduledForm = null; confirmTarget = null;
+  equipmentList = null; equipmentError = null; equipmentForm = null;
+  customersList = null; customersError = null; customerForm = null;
+  ratesAdminList = null; ratesAdminError = null;
+  employeesList = null; employeesError = null; employeeForm = null;
+  driversList = null; driversError = null;
+  messageDriverNames = null; selectedMessageDriver = null; messagesList = null; messagesError = null; unreadCounts = {};
+  activityList = null; activityError = null;
+  section = "trips"; view = "home";
+}
+
+function goSection(key) {
+  section = key;
+  view = "home";
+  render();
+  ensureSectionLoaded(key);
+}
+
+function ensureSectionLoaded(key) {
+  if (key === "trips" && !tripsLoaded && !tripsLoading) fetchTrips();
+  if (key === "scheduled" && scheduledList === null && !scheduledLoading) fetchScheduled();
+  if (key === "equipment" && equipmentList === null && !equipmentLoading) fetchEquipment();
+  if (key === "customers" && customersList === null && !customersLoading) fetchCustomersAdmin();
+  if (key === "rates" && ratesAdminList === null && !ratesAdminLoading) fetchRatesAdmin();
+  if (key === "employees" && employeesList === null && !employeesLoading) fetchEmployees();
+  if (key === "drivers" && driversList === null && !driversLoading) fetchDrivers();
+  if (key === "messages" && messageDriverNames === null && !messageDriverNamesLoading) fetchMessageDrivers();
+  if (key === "activity" && activityList === null && !activityLoading) fetchActivity();
+}
 
 // Mirrors the database's staff_has_right() exactly: missing/empty rights
 // means full access (a legacy/first account), same as the desktop app.
@@ -292,6 +380,7 @@ async function fetchTrips() {
     tripsError = e.message;
   }
   tripsLoading = false;
+  tripsLoaded = true;
   render();
 }
 
@@ -531,6 +620,1006 @@ async function doDeleteTrip(tripId) {
   busy = false;
 }
 
+// ===================== Scheduled Trips =====================
+
+async function fetchScheduled() {
+  scheduledLoading = true; scheduledError = null; render();
+  try {
+    scheduledList = (await callRpc("staff_list_scheduled_trips", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { scheduledError = e.message; }
+  scheduledLoading = false; render();
+}
+
+function openScheduledForm(row) {
+  scheduledForm = row
+    ? { id: row.id, customer: row.customer || "", driver: row.driver || "", pickup_date: row.pickup_date || "", pickup_time: row.pickup_time || "",
+        delivery_date: row.delivery_date || "", delivery_time: row.delivery_time || "", origin: row.origin || "", destination: row.destination || "",
+        est_miles: row.est_miles || "", est_rate: row.est_rate || "", equipment: row.equipment || "" }
+    : { id: "", customer: "", driver: "", pickup_date: "", pickup_time: "", delivery_date: "", delivery_time: "", origin: "", destination: "", est_miles: "", est_rate: "", equipment: "" };
+  render();
+}
+function closeScheduledForm() { scheduledForm = null; render(); }
+
+async function submitScheduledForm() {
+  if (busy) return;
+  const val = (id) => document.getElementById(id).value.trim();
+  const errBox = document.getElementById("sched-form-error");
+  errBox.classList.remove("show");
+  const customer = val("sf-customer");
+  const driver = val("sf-driver");
+  if (!customer && !driver) {
+    errBox.textContent = "Please enter a customer or a driver.";
+    errBox.classList.add("show");
+    return;
+  }
+  busy = true;
+  const btn = document.getElementById("btn-save-sched");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const id = scheduledForm.id || newLocalId();
+    await callRpc("staff_sync_scheduled_trip", {
+      p_name: session.name, p_password: session.password,
+      p_id: id, p_customer: customer, p_driver: driver,
+      p_pickup_date: val("sf-pickup-date"), p_pickup_time: val("sf-pickup-time"),
+      p_delivery_date: val("sf-delivery-date"), p_delivery_time: val("sf-delivery-time"),
+      p_origin: val("sf-origin"), p_destination: val("sf-destination"),
+      p_est_miles: val("sf-est-miles"), p_est_rate: val("sf-est-rate"), p_equipment: val("sf-equipment")
+    });
+    scheduledForm = null;
+    fetchScheduled();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false; btn.textContent = "Save";
+  }
+  busy = false;
+}
+
+async function doDeleteScheduled(id) {
+  if (busy) return;
+  if (!window.confirm("Delete this scheduled trip?")) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_scheduled_trip", { p_name: session.name, p_password: session.password, p_id: id });
+    fetchScheduled();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function openConfirmScheduled(row) {
+  confirmTarget = { ...row, miles: row.est_miles || "", rate: row.est_rate || "" };
+  render();
+}
+function closeConfirmScheduled() { confirmTarget = null; render(); }
+
+async function submitConfirmScheduled() {
+  if (busy) return;
+  const errBox = document.getElementById("confirm-sched-error");
+  errBox.classList.remove("show");
+  const miles = parseFloat(document.getElementById("cs-miles").value);
+  const rate = parseFloat(document.getElementById("cs-rate").value);
+  if (!miles || miles <= 0) {
+    errBox.textContent = "Please enter miles greater than zero.";
+    errBox.classList.add("show");
+    return;
+  }
+  if (!rate || rate <= 0) {
+    errBox.textContent = "Please enter a rate greater than zero.";
+    errBox.classList.add("show");
+    return;
+  }
+  busy = true;
+  const btn = document.getElementById("btn-confirm-sched");
+  btn.disabled = true; btn.textContent = "Confirming…";
+  try {
+    await callRpc("staff_confirm_scheduled_trip", {
+      p_name: session.name, p_password: session.password,
+      p_scheduled_id: confirmTarget.id, p_miles: miles, p_rate: rate
+    });
+    confirmTarget = null;
+    tripsLoaded = false;
+    fetchScheduled();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false; btn.textContent = "Confirm trip";
+  }
+  busy = false;
+}
+
+function renderScheduledRow(r) {
+  const canConfirm = hasRight("Trip", "add");
+  return `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div>
+          <div class="customer">${escapeHtml(r.customer || "Scheduled trip")}</div>
+          <div class="driver">${escapeHtml(r.driver || "Unassigned")}</div>
+        </div>
+      </div>
+      ${(r.origin || r.destination) ? `<div class="route">${escapeHtml(addressSummary(r.origin))}<span class="arrow">→</span>${escapeHtml(addressSummary(r.destination))}</div>` : ""}
+      <div class="meta">
+        ${r.pickup_date ? "Pickup " + fmtDate(r.pickup_date) : ""}${r.pickup_time ? " · " + escapeHtml(r.pickup_time) : ""}
+        ${r.equipment ? " · " + escapeHtml(r.equipment) : ""}
+        ${r.est_miles ? " · est " + escapeHtml(String(r.est_miles)) + " mi" : ""}
+        ${r.est_rate ? " · $" + escapeHtml(String(r.est_rate)) + "/mi" : ""}
+      </div>
+      <div class="trip-actions">
+        <button class="secondary" data-sched-action="edit" data-sched-id="${escapeHtml(r.id)}">Edit</button>
+        <button class="danger" data-sched-action="delete" data-sched-id="${escapeHtml(r.id)}">Delete</button>
+        ${canConfirm ? `<button data-sched-action="confirm" data-sched-id="${escapeHtml(r.id)}" style="width:auto;margin:0;padding:8px 12px;font-size:0.82rem;">Confirm trip</button>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderScheduledForm() {
+  const f = scheduledForm;
+  return `
+    <div class="card">
+      <label for="sf-customer">Customer</label>
+      <input type="text" id="sf-customer" value="${escapeHtml(f.customer)}">
+      <label for="sf-driver">Driver</label>
+      <input type="text" id="sf-driver" value="${escapeHtml(f.driver)}">
+      <div class="field-row">
+        <div><label for="sf-pickup-date">Pickup date</label><input type="date" id="sf-pickup-date" value="${escapeHtml(f.pickup_date)}"></div>
+        <div><label for="sf-pickup-time">Pickup time</label><input type="text" id="sf-pickup-time" value="${escapeHtml(f.pickup_time)}" placeholder="e.g. 0800"></div>
+      </div>
+      <div class="field-row">
+        <div><label for="sf-delivery-date">Delivery date</label><input type="date" id="sf-delivery-date" value="${escapeHtml(f.delivery_date)}"></div>
+        <div><label for="sf-delivery-time">Delivery time</label><input type="text" id="sf-delivery-time" value="${escapeHtml(f.delivery_time)}" placeholder="e.g. 1700"></div>
+      </div>
+      <label for="sf-origin">Origin</label>
+      <input type="text" id="sf-origin" value="${escapeHtml(f.origin)}" placeholder="City, state">
+      <label for="sf-destination">Destination</label>
+      <input type="text" id="sf-destination" value="${escapeHtml(f.destination)}" placeholder="City, state">
+      <div class="field-row">
+        <div><label for="sf-est-miles">Est. miles</label><input type="text" id="sf-est-miles" value="${escapeHtml(f.est_miles)}"></div>
+        <div><label for="sf-est-rate">Est. rate</label><input type="text" id="sf-est-rate" value="${escapeHtml(f.est_rate)}"></div>
+      </div>
+      <label for="sf-equipment">Equipment</label>
+      <input type="text" id="sf-equipment" value="${escapeHtml(f.equipment)}" placeholder="Trailer name">
+      <div class="error" id="sched-form-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-sched" class="secondary">Cancel</button>
+        <button id="btn-save-sched">Save</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderConfirmScheduledForm() {
+  const r = confirmTarget;
+  return `
+    <div class="card">
+      <div class="trip-head"><div class="customer">${escapeHtml(r.customer || "Scheduled trip")}</div></div>
+      ${(r.origin || r.destination) ? `<div class="route">${escapeHtml(addressSummary(r.origin))}<span class="arrow">→</span>${escapeHtml(addressSummary(r.destination))}</div>` : ""}
+      <div class="note">Enter the actual miles and rate to confirm this into a real trip. This removes it from Scheduled.</div>
+      <div class="field-row">
+        <div><label for="cs-miles">Actual miles</label><input type="number" id="cs-miles" value="${escapeHtml(String(r.miles))}"></div>
+        <div><label for="cs-rate">Actual rate</label><input type="number" step="0.01" id="cs-rate" value="${escapeHtml(String(r.rate))}"></div>
+      </div>
+      <div class="error" id="confirm-sched-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-confirm-sched" class="secondary">Cancel</button>
+        <button id="btn-confirm-sched">Confirm trip</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderScheduledSection() {
+  if (confirmTarget) return renderConfirmScheduledForm();
+  if (scheduledForm) return renderScheduledForm();
+  if (scheduledLoading || scheduledList === null) return `<div class="card"><div class="spin">Loading scheduled trips…</div></div>`;
+  if (scheduledError) return `<div class="card"><div class="error show">${escapeHtml(scheduledError)}</div><button id="btn-retry-sched" class="secondary">Try Again</button></div>`;
+  return `
+    <div class="add-trip-row"><button id="btn-add-sched">+ Add scheduled trip</button></div>
+    <div class="refresh-row"><button id="btn-refresh-sched">Refresh</button></div>
+    ${scheduledList.length ? `<div class="card">${scheduledList.map(renderScheduledRow).join("")}</div>` : `<div class="card"><div class="empty">No scheduled trips.</div></div>`}
+  `;
+}
+
+function wireScheduledListeners(wrap) {
+  if (confirmTarget) {
+    wrap.querySelector("#btn-cancel-confirm-sched").addEventListener("click", closeConfirmScheduled);
+    wrap.querySelector("#btn-confirm-sched").addEventListener("click", submitConfirmScheduled);
+    return;
+  }
+  if (scheduledForm) {
+    wrap.querySelector("#btn-cancel-sched").addEventListener("click", closeScheduledForm);
+    wrap.querySelector("#btn-save-sched").addEventListener("click", submitScheduledForm);
+    return;
+  }
+  const addBtn = wrap.querySelector("#btn-add-sched");
+  if (addBtn) addBtn.addEventListener("click", () => openScheduledForm(null));
+  const refreshBtn = wrap.querySelector("#btn-refresh-sched");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchScheduled);
+  const retryBtn = wrap.querySelector("#btn-retry-sched");
+  if (retryBtn) retryBtn.addEventListener("click", fetchScheduled);
+  wrap.querySelectorAll("[data-sched-action]").forEach((btn) => {
+    const id = btn.dataset.schedId;
+    const row = (scheduledList || []).find((x) => x.id === id);
+    if (btn.dataset.schedAction === "edit") btn.addEventListener("click", () => openScheduledForm(row));
+    if (btn.dataset.schedAction === "delete") btn.addEventListener("click", () => doDeleteScheduled(id));
+    if (btn.dataset.schedAction === "confirm") btn.addEventListener("click", () => openConfirmScheduled(row));
+  });
+}
+
+// ===================== Equipment =====================
+
+function checkStatusSummary(checks) {
+  if (!checks) return "";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  let expired = 0, soon = 0;
+  EQUIPMENT_CHECK_ITEMS.forEach((item) => {
+    const c = checks[item];
+    if (!c || !c.due) return;
+    const due = new Date(c.due + "T00:00:00");
+    if (isNaN(due)) return;
+    const days = (due - today) / 86400000;
+    if (days < 0) expired++;
+    else if (days <= 30) soon++;
+  });
+  if (expired) return `${expired} expired`;
+  if (soon) return `${soon} due soon`;
+  return "";
+}
+
+async function fetchEquipment() {
+  equipmentLoading = true; equipmentError = null; render();
+  try {
+    equipmentList = (await callRpc("staff_list_equipment", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { equipmentError = e.message; }
+  equipmentLoading = false; render();
+}
+
+function openEquipmentForm(row) {
+  const checks = {};
+  EQUIPMENT_CHECK_ITEMS.forEach((item) => {
+    const existing = row && row.checks && row.checks[item];
+    checks[item] = { checked: !!(existing && existing.checked), due: (existing && existing.due) || "" };
+  });
+  equipmentForm = row
+    ? { id: row.id, equipment_number: row.equipment_number || "", eq_name: row.eq_name || "", type: row.type || "",
+        model: row.model || "", year: row.year || "", vin: row.vin || "", axles: row.axles || "", size: row.size || "",
+        status: row.status || "Active", location: row.location || "", assigned_trip_id: row.assigned_trip_id || "", checks }
+    : { id: "", equipment_number: "", eq_name: "", type: "", model: "", year: "", vin: "", axles: "", size: "",
+        status: "Active", location: "", assigned_trip_id: "", checks };
+  render();
+  fetchEquipmentTypes();
+  fetchEquipmentSizes();
+}
+function closeEquipmentForm() { equipmentForm = null; render(); }
+
+async function submitEquipmentForm() {
+  if (busy) return;
+  const val = (id) => document.getElementById(id).value.trim();
+  const errBox = document.getElementById("equip-form-error");
+  errBox.classList.remove("show");
+  const eqName = val("ef-name");
+  if (!eqName) {
+    errBox.textContent = "Please enter a name for this equipment.";
+    errBox.classList.add("show");
+    return;
+  }
+  const checks = {};
+  EQUIPMENT_CHECK_ITEMS.forEach((item, i) => {
+    checks[item] = { checked: document.getElementById(`ef-check-${i}`).checked, due: document.getElementById(`ef-due-${i}`).value };
+  });
+  busy = true;
+  const btn = document.getElementById("btn-save-equip");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const id = equipmentForm.id || newLocalId();
+    await callRpc("staff_sync_equipment_item", {
+      p_name: session.name, p_password: session.password,
+      p_id: id, p_equipment_number: val("ef-number"), p_eq_name: eqName,
+      p_type: val("ef-type"), p_model: val("ef-model"), p_year: val("ef-year"),
+      p_vin: val("ef-vin"), p_axles: val("ef-axles"), p_size: val("ef-size"),
+      p_status: val("ef-status"), p_location: val("ef-location"),
+      p_assigned_trip_id: equipmentForm.assigned_trip_id || null, p_checks: checks
+    });
+    equipmentForm = null;
+    fetchEquipment();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false; btn.textContent = "Save";
+  }
+  busy = false;
+}
+
+async function doDeleteEquipment(id) {
+  if (busy) return;
+  if (!window.confirm("Remove this equipment?")) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_equipment_item", { p_name: session.name, p_password: session.password, p_id: id });
+    fetchEquipment();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function renderEquipmentRow(r) {
+  const canChange = hasRight("Asset", "add") || hasRight("Asset", "change");
+  const canDelete = hasRight("Asset", "delete");
+  const warn = checkStatusSummary(r.checks);
+  const statusBadgeClass = r.status === "Active" ? "delivered" : (r.status === "In Shop" ? "confirmed" : "cancelled");
+  return `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div>
+          <div class="customer">${escapeHtml(r.eq_name || r.id)}</div>
+          <div class="driver">${escapeHtml([r.type, r.size].filter(Boolean).join(" · "))}</div>
+        </div>
+        <div class="badge-group">
+          ${warn ? `<div class="badge cancelled">${escapeHtml(warn)}</div>` : ""}
+          ${r.status ? `<div class="badge ${statusBadgeClass}">${escapeHtml(r.status)}</div>` : ""}
+        </div>
+      </div>
+      <div class="meta">
+        ${r.equipment_number ? "#" + escapeHtml(r.equipment_number) : ""}
+        ${r.location ? " · " + escapeHtml(r.location) : ""}
+        ${r.assigned_trip_id ? " · on trip #" + escapeHtml(r.assigned_trip_id) : ""}
+      </div>
+      <div class="trip-actions">
+        ${canChange ? `<button class="secondary" data-equip-action="edit" data-equip-id="${escapeHtml(r.id)}">Edit</button>` : ""}
+        ${canDelete ? `<button class="danger" data-equip-action="delete" data-equip-id="${escapeHtml(r.id)}">Delete</button>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderEquipmentForm() {
+  const f = equipmentForm;
+  const typeOptions = `<option value=""></option>` + (equipmentTypes.length ? equipmentTypes.map((n) => `<option value="${escapeHtml(n)}"${n === f.type ? " selected" : ""}>${escapeHtml(n)}</option>`).join("") : "");
+  const sizeOptions = `<option value=""></option>` + (equipmentSizes.length ? equipmentSizes.map((n) => `<option value="${escapeHtml(n)}"${n === f.size ? " selected" : ""}>${escapeHtml(n)}</option>`).join("") : "");
+  const statusOptions = EQUIPMENT_STATUSES.map((s) => `<option value="${s}"${s === f.status ? " selected" : ""}>${s}</option>`).join("");
+  const checklistRows = EQUIPMENT_CHECK_ITEMS.map((item, i) => `
+    <div class="checklist-row">
+      <div class="item"><input type="checkbox" id="ef-check-${i}" ${f.checks[item].checked ? "checked" : ""}><span>${escapeHtml(item)}</span></div>
+      <div class="due"><input type="date" id="ef-due-${i}" value="${escapeHtml(f.checks[item].due)}"></div>
+    </div>
+  `).join("");
+  return `
+    <div class="card">
+      <label for="ef-name">Name</label>
+      <input type="text" id="ef-name" value="${escapeHtml(f.eq_name)}">
+      <label for="ef-number">Unit number</label>
+      <input type="text" id="ef-number" value="${escapeHtml(f.equipment_number)}">
+      <div class="field-row">
+        <div><label for="ef-type">Type</label><select id="ef-type">${typeOptions}</select></div>
+        <div><label for="ef-size">Size</label><select id="ef-size">${sizeOptions}</select></div>
+      </div>
+      <div class="field-row">
+        <div><label for="ef-model">Model</label><input type="text" id="ef-model" value="${escapeHtml(f.model)}"></div>
+        <div><label for="ef-year">Year</label><input type="text" id="ef-year" value="${escapeHtml(f.year)}"></div>
+      </div>
+      <div class="field-row">
+        <div><label for="ef-vin">VIN</label><input type="text" id="ef-vin" value="${escapeHtml(f.vin)}"></div>
+        <div><label for="ef-axles">Axles</label><input type="text" id="ef-axles" value="${escapeHtml(f.axles)}"></div>
+      </div>
+      <div class="field-row">
+        <div><label for="ef-status">Status</label><select id="ef-status">${statusOptions}</select></div>
+        <div><label for="ef-location">Location</label><input type="text" id="ef-location" value="${escapeHtml(f.location)}"></div>
+      </div>
+      <label>Compliance checklist</label>
+      ${checklistRows}
+      <div class="error" id="equip-form-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-equip" class="secondary">Cancel</button>
+        <button id="btn-save-equip">Save</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderEquipmentSection() {
+  if (equipmentForm) return renderEquipmentForm();
+  if (equipmentLoading || equipmentList === null) return `<div class="card"><div class="spin">Loading equipment…</div></div>`;
+  if (equipmentError) return `<div class="card"><div class="error show">${escapeHtml(equipmentError)}</div><button id="btn-retry-equip" class="secondary">Try Again</button></div>`;
+  return `
+    ${hasRight("Asset", "add") ? `<div class="add-trip-row"><button id="btn-add-equip">+ Add equipment</button></div>` : ""}
+    <div class="refresh-row"><button id="btn-refresh-equip">Refresh</button></div>
+    ${equipmentList.length ? `<div class="card">${equipmentList.map(renderEquipmentRow).join("")}</div>` : `<div class="card"><div class="empty">No equipment yet.</div></div>`}
+  `;
+}
+
+function wireEquipmentListeners(wrap) {
+  if (equipmentForm) {
+    wrap.querySelector("#btn-cancel-equip").addEventListener("click", closeEquipmentForm);
+    wrap.querySelector("#btn-save-equip").addEventListener("click", submitEquipmentForm);
+    return;
+  }
+  const addBtn = wrap.querySelector("#btn-add-equip");
+  if (addBtn) addBtn.addEventListener("click", () => openEquipmentForm(null));
+  const refreshBtn = wrap.querySelector("#btn-refresh-equip");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchEquipment);
+  const retryBtn = wrap.querySelector("#btn-retry-equip");
+  if (retryBtn) retryBtn.addEventListener("click", fetchEquipment);
+  wrap.querySelectorAll("[data-equip-action]").forEach((btn) => {
+    const id = btn.dataset.equipId;
+    const row = (equipmentList || []).find((x) => x.id === id);
+    if (btn.dataset.equipAction === "edit") btn.addEventListener("click", () => openEquipmentForm(row));
+    if (btn.dataset.equipAction === "delete") btn.addEventListener("click", () => doDeleteEquipment(id));
+  });
+}
+
+// ===================== Customers =====================
+
+async function fetchCustomersAdmin() {
+  customersLoading = true; customersError = null; render();
+  try {
+    customersList = (await callRpc("staff_list_customers", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { customersError = e.message; }
+  customersLoading = false; render();
+}
+
+function openCustomerForm(row) {
+  customerForm = row
+    ? { name: row.name, phone: row.phone || "", email: row.email || "", address: row.address || "" }
+    : { name: "", phone: "", email: "", address: "" };
+  render();
+}
+function closeCustomerForm() { customerForm = null; render(); }
+
+async function submitCustomerForm() {
+  if (busy) return;
+  const val = (id) => document.getElementById(id).value.trim();
+  const errBox = document.getElementById("cust-form-error");
+  errBox.classList.remove("show");
+  const name = val("cf-name");
+  if (!name) {
+    errBox.textContent = "Please enter a customer name.";
+    errBox.classList.add("show");
+    return;
+  }
+  busy = true;
+  const btn = document.getElementById("btn-save-cust");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    await callRpc("staff_sync_customer", {
+      p_name: session.name, p_password: session.password,
+      p_cust_name: name, p_phone: val("cf-phone"), p_email: val("cf-email"), p_address: val("cf-address")
+    });
+    customerForm = null;
+    fetchCustomersAdmin();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false; btn.textContent = "Save";
+  }
+  busy = false;
+}
+
+async function doDeleteCustomer(name) {
+  if (busy) return;
+  if (!window.confirm(`Delete customer "${name}"?`)) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_customer", { p_name: session.name, p_password: session.password, p_cust_name: name });
+    fetchCustomersAdmin();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function renderCustomerRow(c) {
+  const canChange = hasRight("Customer", "add") || hasRight("Customer", "change");
+  const canDelete = hasRight("Customer", "delete");
+  return `
+    <div class="trip-card">
+      <div class="trip-head"><div class="customer">${escapeHtml(c.name)}</div></div>
+      <div class="meta">${[c.phone, c.email, c.address].filter(Boolean).map(escapeHtml).join(" · ")}</div>
+      <div class="trip-actions">
+        ${canChange ? `<button class="secondary" data-cust-action="edit" data-cust-name="${escapeHtml(c.name)}">Edit</button>` : ""}
+        ${canDelete ? `<button class="danger" data-cust-action="delete" data-cust-name="${escapeHtml(c.name)}">Delete</button>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomerForm() {
+  const f = customerForm;
+  return `
+    <div class="card">
+      <label for="cf-name">Name</label>
+      <input type="text" id="cf-name" value="${escapeHtml(f.name)}">
+      <label for="cf-phone">Phone</label>
+      <input type="text" id="cf-phone" value="${escapeHtml(f.phone)}">
+      <label for="cf-email">Email</label>
+      <input type="text" id="cf-email" value="${escapeHtml(f.email)}">
+      <label for="cf-address">Address</label>
+      <input type="text" id="cf-address" value="${escapeHtml(f.address)}">
+      <div class="error" id="cust-form-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-cust" class="secondary">Cancel</button>
+        <button id="btn-save-cust">Save</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCustomersSection() {
+  if (customerForm) return renderCustomerForm();
+  if (customersLoading || customersList === null) return `<div class="card"><div class="spin">Loading customers…</div></div>`;
+  if (customersError) return `<div class="card"><div class="error show">${escapeHtml(customersError)}</div><button id="btn-retry-cust" class="secondary">Try Again</button></div>`;
+  return `
+    ${hasRight("Customer", "add") ? `<div class="add-trip-row"><button id="btn-add-cust">+ Add customer</button></div>` : ""}
+    <div class="refresh-row"><button id="btn-refresh-cust">Refresh</button></div>
+    ${customersList.length ? `<div class="card">${customersList.map(renderCustomerRow).join("")}</div>` : `<div class="card"><div class="empty">No customers yet.</div></div>`}
+  `;
+}
+
+function wireCustomersListeners(wrap) {
+  if (customerForm) {
+    wrap.querySelector("#btn-cancel-cust").addEventListener("click", closeCustomerForm);
+    wrap.querySelector("#btn-save-cust").addEventListener("click", submitCustomerForm);
+    return;
+  }
+  const addBtn = wrap.querySelector("#btn-add-cust");
+  if (addBtn) addBtn.addEventListener("click", () => openCustomerForm(null));
+  const refreshBtn = wrap.querySelector("#btn-refresh-cust");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchCustomersAdmin);
+  const retryBtn = wrap.querySelector("#btn-retry-cust");
+  if (retryBtn) retryBtn.addEventListener("click", fetchCustomersAdmin);
+  wrap.querySelectorAll("[data-cust-action]").forEach((btn) => {
+    const name = btn.dataset.custName;
+    const row = (customersList || []).find((x) => x.name === name);
+    if (btn.dataset.custAction === "edit") btn.addEventListener("click", () => openCustomerForm(row));
+    if (btn.dataset.custAction === "delete") btn.addEventListener("click", () => doDeleteCustomer(name));
+  });
+}
+
+// ===================== Rates =====================
+
+async function fetchRatesAdmin() {
+  ratesAdminLoading = true; ratesAdminError = null; render();
+  try {
+    ratesAdminList = (await callRpc("staff_list_rates", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { ratesAdminError = e.message; }
+  ratesAdminLoading = false; render();
+}
+
+async function doAddRate() {
+  if (busy) return;
+  const answer = window.prompt("New rate per mile (e.g. 0.55):");
+  if (!answer) return;
+  const value = parseFloat(answer);
+  if (isNaN(value) || value <= 0) {
+    window.alert("Please enter an amount greater than zero.");
+    return;
+  }
+  busy = true;
+  try {
+    await callRpc("staff_sync_rate", { p_name: session.name, p_password: session.password, p_value: value });
+    fetchRatesAdmin();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+async function doDeleteRate(value) {
+  if (busy) return;
+  if (!window.confirm(`Remove rate $${Number(value).toFixed(2)}?`)) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_rate", { p_name: session.name, p_password: session.password, p_value: value });
+    fetchRatesAdmin();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function renderRatesSection() {
+  if (ratesAdminLoading) return `<div class="card"><div class="spin">Loading rates…</div></div>`;
+  if (ratesAdminError) return `<div class="card"><div class="error show">${escapeHtml(ratesAdminError)}</div><button id="btn-retry-rates" class="secondary">Try Again</button></div>`;
+  const rows = (ratesAdminList || []).map((v) => `
+    <div class="trip-card">
+      <div class="trip-head"><div class="customer">$${Number(v).toFixed(2)} / mi</div></div>
+      <div class="trip-actions"><button class="danger" data-rate-value="${v}">Delete</button></div>
+    </div>
+  `).join("");
+  return `
+    <div class="add-trip-row"><button id="btn-add-rate">+ Add rate</button></div>
+    <div class="refresh-row"><button id="btn-refresh-rates">Refresh</button></div>
+    ${ratesAdminList && ratesAdminList.length ? `<div class="card">${rows}</div>` : `<div class="card"><div class="empty">No rates set up yet.</div></div>`}
+  `;
+}
+
+function wireRatesListeners(wrap) {
+  const addBtn = wrap.querySelector("#btn-add-rate");
+  if (addBtn) addBtn.addEventListener("click", doAddRate);
+  const refreshBtn = wrap.querySelector("#btn-refresh-rates");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchRatesAdmin);
+  const retryBtn = wrap.querySelector("#btn-retry-rates");
+  if (retryBtn) retryBtn.addEventListener("click", fetchRatesAdmin);
+  wrap.querySelectorAll("[data-rate-value]").forEach((btn) => {
+    btn.addEventListener("click", () => doDeleteRate(parseFloat(btn.dataset.rateValue)));
+  });
+}
+
+// ===================== Employee Profiles =====================
+
+async function fetchEmployees() {
+  employeesLoading = true; employeesError = null; render();
+  try {
+    employeesList = (await callRpc("staff_list_employee_profiles", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { employeesError = e.message; }
+  employeesLoading = false; render();
+}
+
+function openEmployeeForm(row) {
+  employeeForm = row
+    ? { name: row.name, employee_number: row.employee_number || "", phone: row.phone || "", email: row.email || "",
+        address: row.address || "", license_number: row.license_number || "", license_expiry: row.license_expiry || "",
+        hire_date: row.hire_date || "", is_driver: !!row.is_driver, notes: row.notes || "" }
+    : { name: "", employee_number: "", phone: "", email: "", address: "", license_number: "", license_expiry: "", hire_date: "", is_driver: false, notes: "" };
+  render();
+}
+function closeEmployeeForm() { employeeForm = null; render(); }
+
+async function submitEmployeeForm() {
+  if (busy) return;
+  const val = (id) => document.getElementById(id).value.trim();
+  const errBox = document.getElementById("emp-form-error");
+  errBox.classList.remove("show");
+  const name = val("emf-name");
+  if (!name) {
+    errBox.textContent = "Please enter a name.";
+    errBox.classList.add("show");
+    return;
+  }
+  busy = true;
+  const btn = document.getElementById("btn-save-emp");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    await callRpc("staff_sync_employee_profile", {
+      p_name: session.name, p_password: session.password,
+      p_emp_name: name, p_employee_number: val("emf-number"), p_phone: val("emf-phone"),
+      p_email: val("emf-email"), p_address: val("emf-address"),
+      p_license_number: val("emf-license"), p_license_expiry: val("emf-license-expiry"),
+      p_hire_date: val("emf-hire-date"), p_is_driver: document.getElementById("emf-is-driver").checked,
+      p_notes: val("emf-notes")
+    });
+    employeeForm = null;
+    fetchEmployees();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.classList.add("show");
+    btn.disabled = false; btn.textContent = "Save";
+  }
+  busy = false;
+}
+
+async function doDeleteEmployee(name) {
+  if (busy) return;
+  if (!window.confirm(`Delete employee profile "${name}"?`)) return;
+  busy = true;
+  try {
+    await callRpc("staff_delete_employee_profile", { p_name: session.name, p_password: session.password, p_emp_name: name });
+    fetchEmployees();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function renderEmployeeRow(r) {
+  const canChange = hasRight("Employee", "add") || hasRight("Employee", "change");
+  const canDelete = hasRight("Employee", "delete");
+  return `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div><div class="customer">${escapeHtml(r.name)}</div>${r.employee_number ? `<div class="driver">#${escapeHtml(r.employee_number)}</div>` : ""}</div>
+        ${r.is_driver ? `<div class="badge delivered">Driver</div>` : ""}
+      </div>
+      <div class="meta">${[r.phone, r.email].filter(Boolean).map(escapeHtml).join(" · ")}</div>
+      ${r.license_number ? `<div class="meta">License ${escapeHtml(r.license_number)}${r.license_expiry ? " · exp " + escapeHtml(r.license_expiry) : ""}</div>` : ""}
+      <div class="trip-actions">
+        ${canChange ? `<button class="secondary" data-emp-action="edit" data-emp-name="${escapeHtml(r.name)}">Edit</button>` : ""}
+        ${canDelete ? `<button class="danger" data-emp-action="delete" data-emp-name="${escapeHtml(r.name)}">Delete</button>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderEmployeeForm() {
+  const f = employeeForm;
+  return `
+    <div class="card">
+      <label for="emf-name">Name</label>
+      <input type="text" id="emf-name" value="${escapeHtml(f.name)}">
+      <label for="emf-number">Employee number</label>
+      <input type="text" id="emf-number" value="${escapeHtml(f.employee_number)}">
+      <div class="field-row">
+        <div><label for="emf-phone">Phone</label><input type="text" id="emf-phone" value="${escapeHtml(f.phone)}"></div>
+        <div><label for="emf-email">Email</label><input type="text" id="emf-email" value="${escapeHtml(f.email)}"></div>
+      </div>
+      <label for="emf-address">Address</label>
+      <input type="text" id="emf-address" value="${escapeHtml(f.address)}">
+      <div class="field-row">
+        <div><label for="emf-license">License #</label><input type="text" id="emf-license" value="${escapeHtml(f.license_number)}"></div>
+        <div><label for="emf-license-expiry">License expiry</label><input type="text" id="emf-license-expiry" value="${escapeHtml(f.license_expiry)}" placeholder="YYYY-MM-DD"></div>
+      </div>
+      <label for="emf-hire-date">Hire date</label>
+      <input type="text" id="emf-hire-date" value="${escapeHtml(f.hire_date)}" placeholder="YYYY-MM-DD">
+      <label class="checkbox-label"><input type="checkbox" id="emf-is-driver" ${f.is_driver ? "checked" : ""}> Is a driver</label>
+      <label for="emf-notes">Notes</label>
+      <input type="text" id="emf-notes" value="${escapeHtml(f.notes)}">
+      <div class="error" id="emp-form-error"></div>
+      <div class="actions-row">
+        <button id="btn-cancel-emp" class="secondary">Cancel</button>
+        <button id="btn-save-emp">Save</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderEmployeesSection() {
+  if (employeeForm) return renderEmployeeForm();
+  if (employeesLoading || employeesList === null) return `<div class="card"><div class="spin">Loading employee profiles…</div></div>`;
+  if (employeesError) return `<div class="card"><div class="error show">${escapeHtml(employeesError)}</div><button id="btn-retry-emp" class="secondary">Try Again</button></div>`;
+  return `
+    ${hasRight("Employee", "add") ? `<div class="add-trip-row"><button id="btn-add-emp">+ Add employee</button></div>` : ""}
+    <div class="refresh-row"><button id="btn-refresh-emp">Refresh</button></div>
+    ${employeesList.length ? `<div class="card">${employeesList.map(renderEmployeeRow).join("")}</div>` : `<div class="card"><div class="empty">No employee profiles yet.</div></div>`}
+  `;
+}
+
+function wireEmployeesListeners(wrap) {
+  if (employeeForm) {
+    wrap.querySelector("#btn-cancel-emp").addEventListener("click", closeEmployeeForm);
+    wrap.querySelector("#btn-save-emp").addEventListener("click", submitEmployeeForm);
+    return;
+  }
+  const addBtn = wrap.querySelector("#btn-add-emp");
+  if (addBtn) addBtn.addEventListener("click", () => openEmployeeForm(null));
+  const refreshBtn = wrap.querySelector("#btn-refresh-emp");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchEmployees);
+  const retryBtn = wrap.querySelector("#btn-retry-emp");
+  if (retryBtn) retryBtn.addEventListener("click", fetchEmployees);
+  wrap.querySelectorAll("[data-emp-action]").forEach((btn) => {
+    const name = btn.dataset.empName;
+    const row = (employeesList || []).find((x) => x.name === name);
+    if (btn.dataset.empAction === "edit") btn.addEventListener("click", () => openEmployeeForm(row));
+    if (btn.dataset.empAction === "delete") btn.addEventListener("click", () => doDeleteEmployee(name));
+  });
+}
+
+// ===================== Drivers =====================
+
+async function fetchDrivers() {
+  driversLoading = true; driversError = null; render();
+  try {
+    driversList = (await callRpc("staff_list_drivers", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { driversError = e.message; }
+  driversLoading = false; render();
+}
+
+async function doAddDriver() {
+  if (busy) return;
+  const name = window.prompt("Driver's name:");
+  if (!name || !name.trim()) return;
+  const pin = window.prompt("Set a PIN for this driver (4+ digits):");
+  if (!pin) return;
+  busy = true;
+  try {
+    await callRpc("staff_set_driver_pin", { p_name: session.name, p_password: session.password, p_driver_name: name.trim(), p_pin: pin });
+    fetchDrivers();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+async function doResetDriverPin(name) {
+  if (busy) return;
+  const pin = window.prompt(`New PIN for ${name}:`);
+  if (!pin) return;
+  busy = true;
+  try {
+    await callRpc("staff_set_driver_pin", { p_name: session.name, p_password: session.password, p_driver_name: name, p_pin: pin });
+    fetchDrivers();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+async function doToggleDriverActive(name, active) {
+  if (busy) return;
+  busy = true;
+  try {
+    await callRpc("staff_set_driver_active", { p_name: session.name, p_password: session.password, p_driver_name: name, p_active: active });
+    fetchDrivers();
+  } catch (e) { window.alert(e.message); }
+  busy = false;
+}
+
+function renderDriverRow(d) {
+  return `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div class="customer">${escapeHtml(d.name)}</div>
+        <div class="badge ${d.active ? "delivered" : "cancelled"}">${d.active ? "Active" : "Inactive"}</div>
+      </div>
+      <div class="trip-actions">
+        <button class="secondary" data-driver-action="pin" data-driver-name="${escapeHtml(d.name)}">Reset PIN</button>
+        <button class="secondary" data-driver-action="toggle" data-driver-name="${escapeHtml(d.name)}">${d.active ? "Deactivate" : "Activate"}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderDriversSection() {
+  if (driversLoading || driversList === null) return `<div class="card"><div class="spin">Loading drivers…</div></div>`;
+  if (driversError) return `<div class="card"><div class="error show">${escapeHtml(driversError)}</div><button id="btn-retry-drivers" class="secondary">Try Again</button></div>`;
+  return `
+    <div class="add-trip-row"><button id="btn-add-driver">+ Add driver</button></div>
+    <div class="refresh-row"><button id="btn-refresh-drivers">Refresh</button></div>
+    ${driversList.length ? `<div class="card">${driversList.map(renderDriverRow).join("")}</div>` : `<div class="card"><div class="empty">No drivers yet.</div></div>`}
+  `;
+}
+
+function wireDriversListeners(wrap) {
+  const addBtn = wrap.querySelector("#btn-add-driver");
+  if (addBtn) addBtn.addEventListener("click", doAddDriver);
+  const refreshBtn = wrap.querySelector("#btn-refresh-drivers");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchDrivers);
+  const retryBtn = wrap.querySelector("#btn-retry-drivers");
+  if (retryBtn) retryBtn.addEventListener("click", fetchDrivers);
+  wrap.querySelectorAll("[data-driver-action]").forEach((btn) => {
+    const name = btn.dataset.driverName;
+    if (btn.dataset.driverAction === "pin") btn.addEventListener("click", () => doResetDriverPin(name));
+    if (btn.dataset.driverAction === "toggle") btn.addEventListener("click", () => {
+      const d = (driversList || []).find((x) => x.name === name);
+      doToggleDriverActive(name, d ? !d.active : true);
+    });
+  });
+}
+
+// ===================== Driver Messaging =====================
+
+async function fetchMessageDrivers() {
+  messageDriverNamesLoading = true; render();
+  try {
+    messageDriverNames = (await callRpc("staff_list_driver_names", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { messageDriverNames = []; }
+  messageDriverNamesLoading = false;
+  render();
+  fetchUnreadCounts();
+}
+
+async function fetchUnreadCounts() {
+  try {
+    const rows = (await callRpc("staff_list_unread_message_counts", { p_name: session.name, p_password: session.password })) || [];
+    unreadCounts = {};
+    rows.forEach((r) => { unreadCounts[r.driver_name] = r.unread_count; });
+    render();
+  } catch (e) { /* non-fatal */ }
+}
+
+function openDriverMessages(name) {
+  selectedMessageDriver = name;
+  messagesList = null;
+  render();
+  fetchDriverMessages(name);
+}
+function closeDriverMessages() { selectedMessageDriver = null; messagesList = null; render(); }
+
+async function fetchDriverMessages(name) {
+  messagesLoading = true; messagesError = null; render();
+  try {
+    messagesList = (await callRpc("staff_list_driver_messages", { p_name: session.name, p_password: session.password, p_driver_name: name })) || [];
+  } catch (e) { messagesError = e.message; }
+  messagesLoading = false;
+  render();
+  fetchUnreadCounts();
+}
+
+async function doSendDriverMessage() {
+  if (busy) return;
+  const box = document.getElementById("msg-input");
+  const body = box.value.trim();
+  if (!body) return;
+  busy = true;
+  const btn = document.getElementById("btn-send-msg");
+  btn.disabled = true;
+  try {
+    await callRpc("staff_send_driver_message", { p_name: session.name, p_password: session.password, p_driver_name: selectedMessageDriver, p_body: body });
+    box.value = "";
+    fetchDriverMessages(selectedMessageDriver);
+  } catch (e) { window.alert(e.message); }
+  btn.disabled = false;
+  busy = false;
+}
+
+function renderMessagesSection() {
+  if (selectedMessageDriver) {
+    if (messagesLoading) return `<div class="card"><div class="spin">Loading messages…</div></div>`;
+    if (messagesError) return `<div class="card"><div class="error show">${escapeHtml(messagesError)}</div><button id="btn-retry-msgs" class="secondary">Try Again</button></div>`;
+    const bubbles = (messagesList || []).map((m) => `
+      <div class="msg-bubble-row ${m.from_driver ? "" : "mine"}">
+        <div class="msg-bubble ${m.from_driver ? "theirs" : "mine"}">${escapeHtml(m.body)}</div>
+      </div>
+    `).join("");
+    return `
+      <div class="card">
+        <div class="trip-head"><div class="customer">${escapeHtml(selectedMessageDriver)}</div></div>
+      </div>
+      <div class="card">
+        ${bubbles || '<div class="empty">No messages yet.</div>'}
+        <label for="msg-input">Message</label>
+        <input type="text" id="msg-input" placeholder="Type a message…">
+        <div class="actions-row">
+          <button id="btn-back-msgs" class="secondary">Back</button>
+          <button id="btn-send-msg">Send</button>
+        </div>
+      </div>
+    `;
+  }
+  if (messageDriverNamesLoading) return `<div class="card"><div class="spin">Loading drivers…</div></div>`;
+  const names = messageDriverNames || [];
+  const rows = names.map((name) => `
+    <div class="trip-card">
+      <div class="trip-head">
+        <div class="customer">${escapeHtml(name)}</div>
+        ${unreadCounts[name] ? `<div class="badge cancelled">${escapeHtml(String(unreadCounts[name]))} new</div>` : ""}
+      </div>
+      <div class="trip-actions"><button class="secondary" data-msg-driver="${escapeHtml(name)}">Open</button></div>
+    </div>
+  `).join("");
+  return `
+    <div class="refresh-row"><button id="btn-refresh-msgs">Refresh</button></div>
+    ${names.length ? `<div class="card">${rows}</div>` : `<div class="card"><div class="empty">No active drivers.</div></div>`}
+  `;
+}
+
+function wireMessagesListeners(wrap) {
+  if (selectedMessageDriver) {
+    const backBtn = wrap.querySelector("#btn-back-msgs");
+    if (backBtn) backBtn.addEventListener("click", closeDriverMessages);
+    const sendBtn = wrap.querySelector("#btn-send-msg");
+    if (sendBtn) sendBtn.addEventListener("click", doSendDriverMessage);
+    const input = wrap.querySelector("#msg-input");
+    if (input) input.addEventListener("keydown", (e) => { if (e.key === "Enter") doSendDriverMessage(); });
+    const retryBtn = wrap.querySelector("#btn-retry-msgs");
+    if (retryBtn) retryBtn.addEventListener("click", () => fetchDriverMessages(selectedMessageDriver));
+    return;
+  }
+  const refreshBtn = wrap.querySelector("#btn-refresh-msgs");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchMessageDrivers);
+  wrap.querySelectorAll("[data-msg-driver]").forEach((btn) => {
+    btn.addEventListener("click", () => openDriverMessages(btn.dataset.msgDriver));
+  });
+}
+
+// ===================== Activity / Reports =====================
+
+async function fetchActivity() {
+  activityLoading = true; activityError = null; render();
+  try {
+    activityList = (await callRpc("staff_list_activity", { p_name: session.name, p_password: session.password })) || [];
+  } catch (e) { activityError = e.message; }
+  activityLoading = false; render();
+}
+
+function renderActivitySection() {
+  if (activityLoading) return `<div class="card"><div class="spin">Loading activity…</div></div>`;
+  if (activityError) return `<div class="card"><div class="error show">${escapeHtml(activityError)}</div><button id="btn-retry-activity" class="secondary">Try Again</button></div>`;
+  const rows = (activityList || []).slice().reverse().map((a) => `
+    <div class="trip-card">
+      <div class="meta">${escapeHtml(a.actor_name)} · ${escapeHtml(a.category)}/${escapeHtml(a.action)}</div>
+      ${a.detail ? `<div class="route">${escapeHtml(a.detail)}</div>` : ""}
+      <div class="meta">${escapeHtml(new Date(a.created_at).toLocaleString())}</div>
+    </div>
+  `).join("");
+  return `
+    <div class="refresh-row"><button id="btn-refresh-activity">Refresh</button></div>
+    ${activityList && activityList.length ? `<div class="card">${rows}</div>` : `<div class="card"><div class="empty">No activity recorded yet.</div></div>`}
+  `;
+}
+
+function wireActivityListeners(wrap) {
+  const refreshBtn = wrap.querySelector("#btn-refresh-activity");
+  if (refreshBtn) refreshBtn.addEventListener("click", fetchActivity);
+  const retryBtn = wrap.querySelector("#btn-retry-activity");
+  if (retryBtn) retryBtn.addEventListener("click", fetchActivity);
+}
+
 function render() {
   const app = document.getElementById("app");
   app.innerHTML = "";
@@ -590,6 +1679,7 @@ async function doLogin() {
     }
     session = { name, password, rights: result.rights || {} };
     saveSession(session);
+    resetSectionCaches();
     render();
     fetchTrips();
   } catch (e) {
@@ -603,8 +1693,8 @@ async function doLogin() {
 
 function logout() {
   session = null;
-  view = "home";
   clearSession();
+  resetSectionCaches();
   render();
 }
 
@@ -794,27 +1884,37 @@ function renderAddTripForm() {
   `;
 }
 
-function renderHome() {
-  const wrap = el(`
-    <div>
-      <div class="topbar">
-        <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong></div>
-        <button id="btn-logout">Log Out</button>
-      </div>
-      <h1>Trips</h1>
-      ${renderRightsCard()}
-      ${view === "add-trip"
+function renderNav() {
+  return `
+    <div class="nav-tabs">
+      ${SECTIONS.map((s) => `<button class="nav-tab${s.key === section ? " active" : ""}" data-section="${s.key}">${escapeHtml(s.label)}</button>`).join("")}
+    </div>
+  `;
+}
+
+function renderSectionBody() {
+  switch (section) {
+    case "trips":
+      return view === "add-trip"
         ? renderAddTripForm()
         : `
           ${hasRight("Trip", "add") ? `<div class="add-trip-row"><button id="btn-add-trip">+ Add trip</button></div>` : ""}
           <div class="refresh-row"><button id="btn-refresh">Refresh</button></div>
           ${renderTripsSection()}
-        `
-      }
-    </div>
-  `);
-  wrap.querySelector("#btn-logout").addEventListener("click", logout);
+        `;
+    case "scheduled": return renderScheduledSection();
+    case "equipment": return renderEquipmentSection();
+    case "customers": return renderCustomersSection();
+    case "rates": return renderRatesSection();
+    case "employees": return renderEmployeesSection();
+    case "drivers": return renderDriversSection();
+    case "messages": return renderMessagesSection();
+    case "activity": return renderActivitySection();
+    default: return "";
+  }
+}
 
+function wireTripsListeners(wrap) {
   if (view === "add-trip") {
     wrap.querySelector("#btn-cancel-trip").addEventListener("click", closeAddTrip);
     wrap.querySelector("#btn-save-trip").addEventListener("click", submitAddTrip);
@@ -839,12 +1939,45 @@ function renderHome() {
       if (btn.dataset.action === "delete") btn.addEventListener("click", () => doDeleteTrip(tripId));
     });
   }
+}
+
+function wireSectionListeners(wrap) {
+  if (section === "trips") return wireTripsListeners(wrap);
+  if (section === "scheduled") return wireScheduledListeners(wrap);
+  if (section === "equipment") return wireEquipmentListeners(wrap);
+  if (section === "customers") return wireCustomersListeners(wrap);
+  if (section === "rates") return wireRatesListeners(wrap);
+  if (section === "employees") return wireEmployeesListeners(wrap);
+  if (section === "drivers") return wireDriversListeners(wrap);
+  if (section === "messages") return wireMessagesListeners(wrap);
+  if (section === "activity") return wireActivityListeners(wrap);
+}
+
+function renderHome() {
+  const current = SECTIONS.find((s) => s.key === section) || SECTIONS[0];
+  const wrap = el(`
+    <div>
+      <div class="topbar">
+        <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong></div>
+        <button id="btn-logout">Log Out</button>
+      </div>
+      <h1>${escapeHtml(current.label)}</h1>
+      ${renderRightsCard()}
+      ${renderNav()}
+      ${renderSectionBody()}
+    </div>
+  `);
+  wrap.querySelector("#btn-logout").addEventListener("click", logout);
+  wrap.querySelectorAll("[data-section]").forEach((btn) => {
+    btn.addEventListener("click", () => goSection(btn.dataset.section));
+  });
+  wireSectionListeners(wrap);
   return wrap;
 }
 
 session = loadSession();
 render();
-if (session) fetchTrips();
+if (session) ensureSectionLoaded(section);
 </script>
 </body>
 </html>
