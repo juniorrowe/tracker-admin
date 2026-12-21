@@ -139,10 +139,6 @@
   .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; background: var(--card2); margin-top: 0; }
   .spin { text-align: center; color: var(--muted); padding: 20px; font-size: 0.95rem; }
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
-  .pay-rate-row { margin-top: 10px; display: flex; align-items: center; gap: 8px; }
-  .pay-rate-row label { margin: 0; font-size: 0.85rem; white-space: nowrap; }
-  .pay-rate-row select { width: auto; padding: 5px 8px; font-size: 0.85rem; border-radius: 6px; }
-  .hint { font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }
   .pay-summary-row { display: flex; gap: 10px; }
   .pay-summary-row > div { flex: 1; text-align: center; }
   .pay-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
@@ -191,17 +187,6 @@ let equipmentTypes = [];
 let equipmentTypesLoading = false;
 let equipmentSizes = [];
 let equipmentSizesLoading = false;
-let payRatesList = null;
-let payRatesLoading = false;
-let payRatesError = null;
-let settlementPeriodStart = "";
-let settlementPeriodEnd = "";
-let settlementPreview = null;
-let settlementPreviewLoading = false;
-let settlementPreviewError = null;
-let settlementHistory = null;
-let settlementHistoryLoading = false;
-let settlementHistoryError = null;
 
 // ----- Nav / sections beyond Trips -----
 const SECTIONS = [
@@ -212,7 +197,6 @@ const SECTIONS = [
   { key: "rates", label: "Rates" },
   { key: "employees", label: "Employees" },
   { key: "drivers", label: "Drivers" },
-  { key: "settlements", label: "Settlements" },
   { key: "messages", label: "Messages" },
   { key: "activity", label: "Activity" }
 ];
@@ -251,9 +235,6 @@ function resetSectionCaches() {
   equipmentList = null; equipmentError = null; equipmentForm = null;
   customersList = null; customersError = null; customerForm = null;
   ratesAdminList = null; ratesAdminError = null;
-  payRatesList = null; payRatesError = null;
-  settlementPreview = null; settlementPreviewError = null;
-  settlementHistory = null; settlementHistoryError = null;
   employeesList = null; employeesError = null; employeeForm = null;
   driversList = null; driversError = null;
   messageDriverNames = null; selectedMessageDriver = null; messagesList = null; messagesError = null; unreadCounts = {};
@@ -270,15 +251,6 @@ function goSection(key) {
 
 function ensureSectionLoaded(key) {
   if (key === "trips" && !tripsLoaded && !tripsLoading) fetchTrips();
-  if ((key === "trips" || key === "settlements") && payRatesList === null && !payRatesLoading) fetchPayRates();
-  if (key === "settlements") {
-    if (!settlementPeriodStart || !settlementPeriodEnd) {
-      const d = defaultSettlementRange();
-      settlementPeriodStart = d.start;
-      settlementPeriodEnd = d.end;
-    }
-    if (settlementHistory === null && !settlementHistoryLoading) fetchSettlementHistory();
-  }
   if (key === "scheduled" && scheduledList === null && !scheduledLoading) fetchScheduled();
   if (key === "equipment" && equipmentList === null && !equipmentLoading) fetchEquipment();
   if (key === "customers" && customersList === null && !customersLoading) fetchCustomersAdmin();
@@ -1295,317 +1267,6 @@ function wireRatesListeners(wrap) {
   });
 }
 
-// ===================== Driver Pay Rates & Settlements =====================
-
-async function fetchPayRates() {
-  payRatesLoading = true; payRatesError = null; render();
-  try {
-    payRatesList = (await callRpc("staff_list_driver_pay_rates", { p_name: session.name, p_password: session.password })) || [];
-  } catch (e) { payRatesError = e.message; }
-  payRatesLoading = false; render();
-}
-
-async function doAddPayRate() {
-  if (busy) return;
-  const name = window.prompt("Pay rate category name (e.g. Local, Cross-border):");
-  if (!name || !name.trim()) return;
-  const answer = window.prompt(`Per-mile rate for "${name.trim()}" (e.g. 0.60):`);
-  if (!answer) return;
-  const rate = parseFloat(answer);
-  if (isNaN(rate) || rate <= 0) { window.alert("Please enter an amount greater than zero."); return; }
-  busy = true;
-  try {
-    await callRpc("staff_sync_driver_pay_rate", { p_name: session.name, p_password: session.password, p_rate_name: name.trim(), p_rate_per_mile: rate, p_active: true });
-    fetchPayRates();
-  } catch (e) { window.alert(e.message); }
-  busy = false;
-}
-
-async function doEditPayRate(row) {
-  if (busy) return;
-  const answer = window.prompt(`New per-mile rate for "${row.name}":`, row.rate_per_mile);
-  if (answer === null) return;
-  const rate = parseFloat(answer);
-  if (isNaN(rate) || rate <= 0) { window.alert("Please enter an amount greater than zero."); return; }
-  busy = true;
-  try {
-    await callRpc("staff_sync_driver_pay_rate", { p_name: session.name, p_password: session.password, p_rate_name: row.name, p_rate_per_mile: rate, p_active: row.active });
-    fetchPayRates();
-  } catch (e) { window.alert(e.message); }
-  busy = false;
-}
-
-async function doTogglePayRateActive(row) {
-  if (busy) return;
-  busy = true;
-  try {
-    await callRpc("staff_sync_driver_pay_rate", { p_name: session.name, p_password: session.password, p_rate_name: row.name, p_rate_per_mile: row.rate_per_mile, p_active: !row.active });
-    fetchPayRates();
-  } catch (e) { window.alert(e.message); }
-  busy = false;
-}
-
-async function doDeletePayRate(name) {
-  if (busy) return;
-  if (!window.confirm(`Remove the "${name}" pay rate category? Trips already using it keep their recorded rate.`)) return;
-  busy = true;
-  try {
-    await callRpc("staff_delete_driver_pay_rate", { p_name: session.name, p_password: session.password, p_rate_name: name });
-    fetchPayRates();
-  } catch (e) { window.alert(e.message); }
-  busy = false;
-}
-
-async function doSetTripPayRate(tripId, rateName) {
-  if (busy) return;
-  busy = true;
-  try {
-    await callRpc("staff_set_trip_pay_rate", { p_name: session.name, p_password: session.password, p_trip_id: tripId, p_pay_rate_name: rateName || null });
-    const t = trips.find((x) => x.trip_id === tripId);
-    if (t) {
-      const row = (payRatesList || []).find((r) => r.name === rateName);
-      t.pay_rate_name = rateName || null;
-      t.pay_rate_per_mile = row ? row.rate_per_mile : null;
-    }
-  } catch (e) { window.alert(e.message); fetchTrips(); }
-  busy = false;
-  render();
-}
-
-function isoDate(d) {
-  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-}
-
-function defaultSettlementRange() {
-  const end = new Date();
-  const start = new Date(end);
-  start.setDate(start.getDate() - 13);
-  return { start: isoDate(start), end: isoDate(end) };
-}
-
-async function fetchSettlementHistory() {
-  settlementHistoryLoading = true; settlementHistoryError = null; render();
-  try {
-    settlementHistory = (await callRpc("staff_list_driver_settlements", { p_name: session.name, p_password: session.password })) || [];
-  } catch (e) { settlementHistoryError = e.message; }
-  settlementHistoryLoading = false; render();
-}
-
-async function doPreviewSettlement() {
-  if (busy) return;
-  if (!settlementPeriodStart || !settlementPeriodEnd) { window.alert("Pick a start and end date."); return; }
-  if (settlementPeriodEnd < settlementPeriodStart) { window.alert("The end date must be on or after the start date."); return; }
-  settlementPreviewLoading = true; settlementPreviewError = null; settlementPreview = null; render();
-  try {
-    settlementPreview = (await callRpc("staff_preview_driver_settlement", {
-      p_name: session.name, p_password: session.password,
-      p_period_start: settlementPeriodStart, p_period_end: settlementPeriodEnd
-    })) || [];
-  } catch (e) { settlementPreviewError = e.message; }
-  settlementPreviewLoading = false; render();
-}
-
-async function doFinalizeSettlement() {
-  if (busy) return;
-  if (!settlementPreview || !settlementPreview.length) return;
-  const total = settlementPreview.reduce((s, r) => s + Number(r.total_pay), 0);
-  if (!window.confirm(
-    `Finalize this settlement for ${settlementPeriodStart} to ${settlementPeriodEnd}?\n\n` +
-    `${settlementPreview.length} driver(s), ${fmtMoney(total)} total.\n\n` +
-    `This locks in these trips so they can't be included in a future settlement.`
-  )) return;
-  busy = true;
-  try {
-    await callRpc("staff_finalize_driver_settlement", {
-      p_name: session.name, p_password: session.password,
-      p_period_start: settlementPeriodStart, p_period_end: settlementPeriodEnd
-    });
-    settlementPreview = null;
-    fetchSettlementHistory();
-  } catch (e) { window.alert(e.message); }
-  busy = false;
-  render();
-}
-
-function settlementCsvRows(rows, periodStart, periodEnd) {
-  const esc = (v) => {
-    const s = String(v == null ? "" : v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  const lines = [["Driver", "Period Start", "Period End", "Miles", "Pay"].join(",")];
-  rows.forEach((r) => {
-    lines.push([esc(r.driver_name), periodStart, periodEnd, Number(r.total_miles).toFixed(1), Number(r.total_pay).toFixed(2)].join(","));
-  });
-  return lines.join("\r\n");
-}
-
-function downloadCsv(filename, csvText) {
-  const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function doExportPreviewCsv() {
-  if (!settlementPreview || !settlementPreview.length) return;
-  downloadCsv(`driver-settlement-preview_${settlementPeriodStart}_${settlementPeriodEnd}.csv`, settlementCsvRows(settlementPreview, settlementPeriodStart, settlementPeriodEnd));
-}
-
-function doExportHistoryBatchCsv(batchRows) {
-  if (!batchRows || !batchRows.length) return;
-  downloadCsv(`driver-settlement_${batchRows[0].period_start}_${batchRows[0].period_end}.csv`, settlementCsvRows(batchRows, batchRows[0].period_start, batchRows[0].period_end));
-}
-
-function renderSettlementHistory(rows) {
-  if (!rows.length) return `<div class="empty">No settlements run yet.</div>`;
-  const batches = {}, order = [];
-  rows.forEach((r) => {
-    if (!batches[r.batch_id]) { batches[r.batch_id] = []; order.push(r.batch_id); }
-    batches[r.batch_id].push(r);
-  });
-  return order.map((bid) => {
-    const batchRows = batches[bid];
-    const total = batchRows.reduce((s, r) => s + Number(r.total_pay), 0);
-    const first = batchRows[0];
-    return `
-      <div class="trip-card">
-        <div class="trip-head">
-          <div>
-            <div class="customer">${fmtDate(first.period_start)} – ${fmtDate(first.period_end)}</div>
-            <div class="driver">${batchRows.length} driver(s) · ${fmtMoney(total)} · run ${fmtDate(String(first.created_at).slice(0, 10))}</div>
-          </div>
-        </div>
-        <div class="trip-actions"><button class="secondary" data-batch-csv="${bid}">Export CSV</button></div>
-      </div>
-    `;
-  }).join("");
-}
-
-function renderSettlementsSection() {
-  const canManage = hasRight("Settlement", "change");
-  const canRun = hasRight("Settlement", "add");
-
-  const rateRows = payRatesLoading
-    ? `<div class="spin">Loading pay rates…</div>`
-    : payRatesError
-      ? `<div class="error show">${escapeHtml(payRatesError)}</div>`
-      : ((payRatesList || []).length
-          ? payRatesList.map((r) => `
-              <div class="trip-card">
-                <div class="trip-head">
-                  <div class="customer">${escapeHtml(r.name)} — $${Number(r.rate_per_mile).toFixed(2)}/mi${r.active ? "" : " (inactive)"}</div>
-                </div>
-                ${canManage ? `
-                  <div class="trip-actions">
-                    <button class="secondary" data-rate-edit="${escapeHtml(r.name)}">Edit rate</button>
-                    <button class="secondary" data-rate-toggle="${escapeHtml(r.name)}">${r.active ? "Deactivate" : "Activate"}</button>
-                    <button class="danger" data-rate-delete="${escapeHtml(r.name)}">Delete</button>
-                  </div>
-                ` : ""}
-              </div>
-            `).join("")
-          : `<div class="empty">No pay rate categories yet.</div>`);
-
-  const previewBlock = settlementPreviewLoading
-    ? `<div class="spin">Calculating…</div>`
-    : settlementPreviewError
-      ? `<div class="error show">${escapeHtml(settlementPreviewError)}</div>`
-      : (settlementPreview
-          ? (settlementPreview.length
-              ? `
-                <div class="card" style="margin-top:12px">
-                  ${settlementPreview.map((r) => `
-                    <div class="trip-card">
-                      <div class="trip-head">
-                        <div class="customer">${escapeHtml(r.driver_name)}</div>
-                        <div class="driver">${Number(r.total_miles).toFixed(1)} mi</div>
-                      </div>
-                      <div class="meta">${fmtMoney(r.total_pay)}</div>
-                    </div>
-                  `).join("")}
-                </div>
-                <div class="actions-row" style="margin-top:12px">
-                  <button class="secondary" id="btn-export-preview-csv">Export CSV</button>
-                  ${canRun ? `<button id="btn-finalize-settlement">Finalize settlement</button>` : ""}
-                </div>
-              `
-              : `<div class="empty" style="margin-top:12px">No unsettled trips for drivers in this period.</div>`)
-          : "");
-
-  const historyBlock = settlementHistoryLoading
-    ? `<div class="spin">Loading past settlements…</div>`
-    : settlementHistoryError
-      ? `<div class="error show">${escapeHtml(settlementHistoryError)}</div>`
-      : renderSettlementHistory(settlementHistory || []);
-
-  return `
-    <div class="card">
-      <h2 style="margin-top:0">Driver pay rate categories</h2>
-      <div class="hint">Drivers are paid miles × the rate for whichever category each trip is marked with, in the Trips list. The fuel surcharge is kept by the company and isn't part of driver pay.</div>
-      ${canManage ? `<div class="add-trip-row"><button id="btn-add-pay-rate">+ Add pay rate category</button></div>` : ""}
-      ${rateRows}
-    </div>
-
-    <div class="card">
-      <h2 style="margin-top:0">Run a settlement</h2>
-      <div class="field-row">
-        <div><label for="settle-start">Start date</label><input type="date" id="settle-start" value="${escapeHtml(settlementPeriodStart)}"></div>
-        <div><label for="settle-end">End date</label><input type="date" id="settle-end" value="${escapeHtml(settlementPeriodEnd)}"></div>
-      </div>
-      <div class="actions-row"><button id="btn-preview-settlement">Preview</button></div>
-      ${previewBlock}
-    </div>
-
-    <div class="card">
-      <h2 style="margin-top:0">Past settlements</h2>
-      ${historyBlock}
-    </div>
-  `;
-}
-
-function wireSettlementsListeners(wrap) {
-  const addBtn = wrap.querySelector("#btn-add-pay-rate");
-  if (addBtn) addBtn.addEventListener("click", doAddPayRate);
-  wrap.querySelectorAll("[data-rate-edit]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const row = (payRatesList || []).find((r) => r.name === btn.dataset.rateEdit);
-      if (row) doEditPayRate(row);
-    });
-  });
-  wrap.querySelectorAll("[data-rate-toggle]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const row = (payRatesList || []).find((r) => r.name === btn.dataset.rateToggle);
-      if (row) doTogglePayRateActive(row);
-    });
-  });
-  wrap.querySelectorAll("[data-rate-delete]").forEach((btn) => {
-    btn.addEventListener("click", () => doDeletePayRate(btn.dataset.rateDelete));
-  });
-
-  const startInput = wrap.querySelector("#settle-start");
-  const endInput = wrap.querySelector("#settle-end");
-  const previewBtn = wrap.querySelector("#btn-preview-settlement");
-  if (previewBtn) previewBtn.addEventListener("click", () => {
-    settlementPeriodStart = startInput.value;
-    settlementPeriodEnd = endInput.value;
-    doPreviewSettlement();
-  });
-
-  const exportBtn = wrap.querySelector("#btn-export-preview-csv");
-  if (exportBtn) exportBtn.addEventListener("click", doExportPreviewCsv);
-  const finalizeBtn = wrap.querySelector("#btn-finalize-settlement");
-  if (finalizeBtn) finalizeBtn.addEventListener("click", doFinalizeSettlement);
-
-  wrap.querySelectorAll("[data-batch-csv]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const batchRows = (settlementHistory || []).filter((r) => r.batch_id === btn.dataset.batchCsv);
-      doExportHistoryBatchCsv(batchRows);
-    });
-  });
-}
-
 // ===================== Employee Profiles =====================
 
 async function fetchEmployees() {
@@ -2125,18 +1786,6 @@ function renderTripCard(t) {
         ${t.expenses ? " · $" + escapeHtml(String(t.expenses)) + " expenses" : ""}
         ${t.trailer ? " · " + escapeHtml(t.trailer) + (t.trailer_size ? " " + escapeHtml(t.trailer_size) : "") : ""}
       </div>
-      ${canChange ? `
-        <div class="pay-rate-row">
-          <label for="pay-rate-${t.trip_id}">Driver pay rate</label>
-          <select id="pay-rate-${t.trip_id}" data-pay-rate-trip="${t.trip_id}" ${payRatesLoading ? "disabled" : ""}>
-            <option value="">— none —</option>
-            ${(payRatesList || [])
-              .filter((r) => r.active || r.name === t.pay_rate_name)
-              .map((r) => `<option value="${escapeHtml(r.name)}"${r.name === t.pay_rate_name ? " selected" : ""}>${escapeHtml(r.name)} ($${Number(r.rate_per_mile).toFixed(2)}/mi)</option>`)
-              .join("")}
-          </select>
-        </div>
-      ` : (t.pay_rate_name ? `<div class="meta">Driver pay: ${escapeHtml(t.pay_rate_name)} ($${Number(t.pay_rate_per_mile).toFixed(2)}/mi)</div>` : "")}
       ${actions.length ? `<div class="trip-actions">${actions.join("")}</div>` : ""}
     </div>
   `;
@@ -2293,7 +1942,6 @@ function renderSectionBody() {
     case "rates": return renderRatesSection();
     case "employees": return renderEmployeesSection();
     case "drivers": return renderDriversSection();
-    case "settlements": return renderSettlementsSection();
     case "messages": return renderMessagesSection();
     case "activity": return renderActivitySection();
     default: return "";
@@ -2324,9 +1972,6 @@ function wireTripsListeners(wrap) {
       if (btn.dataset.action === "cancel") btn.addEventListener("click", () => doCancelTrip(tripId));
       if (btn.dataset.action === "delete") btn.addEventListener("click", () => doDeleteTrip(tripId));
     });
-    wrap.querySelectorAll("[data-pay-rate-trip]").forEach((sel) => {
-      sel.addEventListener("change", () => doSetTripPayRate(parseInt(sel.dataset.payRateTrip, 10), sel.value));
-    });
   }
 }
 
@@ -2338,7 +1983,6 @@ function wireSectionListeners(wrap) {
   if (section === "rates") return wireRatesListeners(wrap);
   if (section === "employees") return wireEmployeesListeners(wrap);
   if (section === "drivers") return wireDriversListeners(wrap);
-  if (section === "settlements") return wireSettlementsListeners(wrap);
   if (section === "messages") return wireMessagesListeners(wrap);
   if (section === "activity") return wireActivityListeners(wrap);
 }
