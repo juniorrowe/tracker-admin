@@ -83,15 +83,32 @@
     align-items: center;
     margin-bottom: 16px;
   }
-  .topbar .who { font-size: 0.95rem; color: var(--muted); }
+  .topbar .who { font-size: 0.95rem; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .topbar button { width: auto; margin: 0; padding: 8px 14px; font-size: 0.9rem; background: var(--card2); }
   .rights-grid { display: grid; grid-template-columns: 1fr repeat(3, auto); gap: 8px 14px; margin-top: 10px; font-size: 0.9rem; }
   .rights-grid .head { color: var(--muted); font-weight: 600; text-align: center; }
   .rights-grid .cat { color: var(--text); }
   .yes { color: var(--green); text-align: center; }
   .no { color: #4a5a72; text-align: center; }
-  .note { font-size: 0.9rem; color: var(--muted); margin-top: 14px; line-height: 1.5; }
-  details.rights-card summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+  .note { font-size: 0.9rem; color: var(--muted); margin-top: 14px; line-height: 1.5; max-width: 260px; }
+  details.rights-card { position: relative; font-size: 0.85rem; }
+  details.rights-card summary { cursor: pointer; color: var(--muted); list-style: none; }
+  details.rights-card summary::-webkit-details-marker { display: none; }
+  details.rights-card summary::after { content: " \25be"; }
+  details.rights-card[open] summary::after { content: " \25b4"; }
+  details.rights-card > .rights-grid {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 240px;
+    margin-top: 8px;
+    background: var(--card2);
+    border: 1px solid #2c3b54;
+    border-radius: 10px;
+    padding: 12px 16px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    z-index: 20;
+  }
   .trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
   .badge-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .trip-head .customer { font-size: 1.05rem; font-weight: 700; }
@@ -1975,11 +1992,10 @@ function renderHome() {
   const wrap = el(`
     <div>
       <div class="topbar">
-        <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong></div>
+        <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong> ${renderRightsCard()}</div>
         <button id="btn-logout">Log Out</button>
       </div>
       <h1>${escapeHtml(current.label)}</h1>
-      ${renderRightsCard()}
       ${renderNav()}
       ${renderSectionBody()}
     </div>
