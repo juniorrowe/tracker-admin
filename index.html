@@ -338,14 +338,25 @@ function addressSummary(addr) {
   return parts.length ? parts.join(", ") : (addr.street || "");
 }
 
+function tripBasePay(t) {
+  return (Number(t.miles) || 0) * (Number(t.rate) || 0);
+}
+
+function tripSurchargeAmount(t) {
+  if (!(t.fsc_applied && t.fsc_pct)) return 0;
+  return tripBasePay(t) * (Number(t.fsc_pct) / 100);
+}
+
+function tripPay(t) {
+  return tripBasePay(t) + tripSurchargeAmount(t);
+}
+
 function computeTripTotals(list) {
   const active = list.filter((t) => t.status !== "cancelled");
   let miles = 0, pay = 0, expenses = 0;
   for (const t of active) {
-    const m = Number(t.miles) || 0;
-    const r = Number(t.rate) || 0;
-    pay += m * r;
-    miles += m;
+    miles += Number(t.miles) || 0;
+    pay += tripPay(t);
     expenses += Number(t.expenses) || 0;
   }
   return { count: active.length, miles, pay, expenses, profit: pay - expenses };
@@ -1752,6 +1763,7 @@ function renderTripCard(t) {
         ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
         ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
         ${t.rate ? " · $" + escapeHtml(String(t.rate)) + "/mi" : ""}
+        ${t.fsc_applied && t.fsc_pct ? " · FSC " + escapeHtml(String(t.fsc_pct)) + "% (" + fmtMoney(tripSurchargeAmount(t)) + ")" : ""}
         ${t.expenses ? " · $" + escapeHtml(String(t.expenses)) + " expenses" : ""}
         ${t.trailer ? " · " + escapeHtml(t.trailer) + (t.trailer_size ? " " + escapeHtml(t.trailer_size) : "") : ""}
       </div>
