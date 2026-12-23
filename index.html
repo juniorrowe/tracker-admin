@@ -339,6 +339,30 @@ function fmtDate(d) {
   return dt.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
+function parseAddressFields(addr) {
+  // Normalizes a stored origin/destination value - which may be a
+  // {street, city, state, zip} JSON string (new trips), a plain freeform
+  // string (older scheduled trips, entered before this field existed), or
+  // blank - into the four separate fields the scheduled-trip form edits.
+  if (addr && typeof addr === "string") {
+    try {
+      const parsed = JSON.parse(addr);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return {
+          street: parsed.street || "",
+          city: parsed.city || "",
+          state: parsed.state || "",
+          zip: parsed.zip || ""
+        };
+      }
+    } catch (e) {
+      // not JSON - a plain freeform string from before structured fields existed
+    }
+    return { street: "", city: addr, state: "", zip: "" };
+  }
+  return { street: "", city: "", state: "", zip: "" };
+}
+
 function addressSummary(addr) {
   if (!addr) return "";
   if (typeof addr === "string") {
@@ -506,9 +530,11 @@ async function submitAddTrip() {
   const originStreet = val("at-origin-street");
   const originCity = val("at-origin-city");
   const originState = val("at-origin-state");
+  const originZip = val("at-origin-zip");
   const destStreet = val("at-dest-street");
   const destCity = val("at-dest-city");
   const destState = val("at-dest-state");
+  const destZip = val("at-dest-zip");
   const miles = val("at-miles");
   const rate = val("at-rate");
 
@@ -551,8 +577,8 @@ async function submitAddTrip() {
       p_pickup_time: pickupTime,
       p_delivery_date: deliveryDate || pickupDate,
       p_delivery_time: deliveryTime,
-      p_origin: JSON.stringify({ street: originStreet, city: originCity, state: originState }),
-      p_destination: JSON.stringify({ street: destStreet, city: destCity, state: destState }),
+      p_origin: JSON.stringify({ street: originStreet, city: originCity, state: originState, zip: originZip }),
+      p_destination: JSON.stringify({ street: destStreet, city: destCity, state: destState, zip: destZip }),
       p_miles: milesNum,
       p_rate: rateNum
     });
@@ -661,11 +687,13 @@ async function fetchScheduled() {
 }
 
 function openScheduledForm(row) {
+  const origin = parseAddressFields(row ? row.origin : "");
+  const destination = parseAddressFields(row ? row.destination : "");
   scheduledForm = row
     ? { id: row.id, customer: row.customer || "", driver: row.driver || "", pickup_date: row.pickup_date || "", pickup_time: row.pickup_time || "",
-        delivery_date: row.delivery_date || "", delivery_time: row.delivery_time || "", origin: row.origin || "", destination: row.destination || "",
+        delivery_date: row.delivery_date || "", delivery_time: row.delivery_time || "", origin, destination,
         est_miles: row.est_miles || "", est_rate: row.est_rate || "", equipment: row.equipment || "" }
-    : { id: "", customer: "", driver: "", pickup_date: "", pickup_time: "", delivery_date: "", delivery_time: "", origin: "", destination: "", est_miles: "", est_rate: "", equipment: "" };
+    : { id: "", customer: "", driver: "", pickup_date: "", pickup_time: "", delivery_date: "", delivery_time: "", origin, destination, est_miles: "", est_rate: "", equipment: "" };
   render();
 }
 function closeScheduledForm() { scheduledForm = null; render(); }
@@ -687,12 +715,22 @@ async function submitScheduledForm() {
   btn.disabled = true; btn.textContent = "Saving…";
   try {
     const id = scheduledForm.id || newLocalId();
+    const origin = {
+      street: val("sf-origin-street"), city: val("sf-origin-city"),
+      state: val("sf-origin-state"), zip: val("sf-origin-zip")
+    };
+    const destination = {
+      street: val("sf-dest-street"), city: val("sf-dest-city"),
+      state: val("sf-dest-state"), zip: val("sf-dest-zip")
+    };
+    const blank = (a) => !(a.street || a.city || a.state || a.zip);
     await callRpc("staff_sync_scheduled_trip", {
       p_name: session.name, p_password: session.password,
       p_id: id, p_customer: customer, p_driver: driver,
       p_pickup_date: val("sf-pickup-date"), p_pickup_time: val("sf-pickup-time"),
       p_delivery_date: val("sf-delivery-date"), p_delivery_time: val("sf-delivery-time"),
-      p_origin: val("sf-origin"), p_destination: val("sf-destination"),
+      p_origin: blank(origin) ? "" : JSON.stringify(origin),
+      p_destination: blank(destination) ? "" : JSON.stringify(destination),
       p_est_miles: val("sf-est-miles"), p_est_rate: val("sf-est-rate"), p_equipment: val("sf-equipment")
     });
     scheduledForm = null;
@@ -799,10 +837,20 @@ function renderScheduledForm() {
         <div><label for="sf-delivery-date">Delivery date</label><input type="date" id="sf-delivery-date" value="${escapeHtml(f.delivery_date)}"></div>
         <div><label for="sf-delivery-time">Delivery time</label><input type="text" id="sf-delivery-time" value="${escapeHtml(f.delivery_time)}" placeholder="e.g. 1700"></div>
       </div>
-      <label for="sf-origin">Origin</label>
-      <input type="text" id="sf-origin" value="${escapeHtml(f.origin)}" placeholder="City, state">
-      <label for="sf-destination">Destination</label>
-      <input type="text" id="sf-destination" value="${escapeHtml(f.destination)}" placeholder="City, state">
+      <label>Origin</label>
+      <input type="text" id="sf-origin-street" value="${escapeHtml(f.origin.street)}" placeholder="Street">
+      <div class="field-row" style="margin-top:8px">
+        <div><input type="text" id="sf-origin-city" value="${escapeHtml(f.origin.city)}" placeholder="City"></div>
+        <div><input type="text" id="sf-origin-state" value="${escapeHtml(f.origin.state)}" placeholder="State/Province"></div>
+        <div><input type="text" id="sf-origin-zip" value="${escapeHtml(f.origin.zip)}" placeholder="ZIP/Postal"></div>
+      </div>
+      <label>Destination</label>
+      <input type="text" id="sf-dest-street" value="${escapeHtml(f.destination.street)}" placeholder="Street">
+      <div class="field-row" style="margin-top:8px">
+        <div><input type="text" id="sf-dest-city" value="${escapeHtml(f.destination.city)}" placeholder="City"></div>
+        <div><input type="text" id="sf-dest-state" value="${escapeHtml(f.destination.state)}" placeholder="State/Province"></div>
+        <div><input type="text" id="sf-dest-zip" value="${escapeHtml(f.destination.zip)}" placeholder="ZIP/Postal"></div>
+      </div>
       <div class="field-row">
         <div><label for="sf-est-miles">Est. miles</label><input type="text" id="sf-est-miles" value="${escapeHtml(f.est_miles)}"></div>
         <div><label for="sf-est-rate">Est. rate</label><input type="text" id="sf-est-rate" value="${escapeHtml(f.est_rate)}"></div>
@@ -1886,6 +1934,7 @@ function renderAddTripForm() {
       <div class="field-row" style="margin-top:8px">
         <div><input type="text" id="at-origin-city" placeholder="City"></div>
         <div><input type="text" id="at-origin-state" placeholder="State/Province"></div>
+        <div><input type="text" id="at-origin-zip" placeholder="ZIP/Postal"></div>
       </div>
 
       <label>Destination</label>
@@ -1893,6 +1942,7 @@ function renderAddTripForm() {
       <div class="field-row" style="margin-top:8px">
         <div><input type="text" id="at-dest-city" placeholder="City"></div>
         <div><input type="text" id="at-dest-state" placeholder="State/Province"></div>
+        <div><input type="text" id="at-dest-zip" placeholder="ZIP/Postal"></div>
       </div>
 
       <div class="field-row">
