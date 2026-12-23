@@ -1,6 +1,6 @@
 {
-  "name": "Tracker Admin",
-  "short_name": "Tracker Admin",
+  "name": "Shelter Valley",
+  "short_name": "Shelter Valley",
   "description": "Manage trips, scheduling, equipment, and staff for Roweline Inc.",
   "start_url": "./index.html",
   "scope": "./",
