@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
 <title>Tracker Admin</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f1724">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tracker Admin">
 <style>
   :root {
     --bg: #0f1724;
@@ -169,6 +176,24 @@
 <script>
 const SUPABASE_URL = "https://ttmgkpqhgcjivhgwcufq.supabase.co";
 const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
+const INSTALL_DISMISSED_KEY = "install_banner_dismissed";
+
+// The browser's own install flow, captured so we can offer it from our own
+// styled banner instead of whatever automatic prompt the browser shows.
+// Chromium-based browsers only; Safari/iOS has no equivalent event, so the
+// banner simply never appears there.
+let deferredInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  render();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  render();
+});
 
 let session = null; // { name, password, rights }
 let trips = [];
@@ -267,6 +292,56 @@ function hasRight(category, action) {
   const rights = session && session.rights;
   if (!rights || Object.keys(rights).length === 0) return true;
   return !!((rights[category] || {})[action]);
+}
+
+function isStandalone() {
+  try {
+    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Tapping "Install" is the one path allowed to actually trigger the
+// browser's install flow - it has to come from a direct tap.
+async function installApp() {
+  if (!deferredInstallPrompt) return;
+  const promptEvent = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  render();
+  try {
+    await promptEvent.prompt();
+    await promptEvent.userChoice;
+  } catch (e) {
+    // the captured prompt is single-use either way - nothing to recover
+  }
+}
+
+function dismissInstallBanner() {
+  try { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); } catch (e) {}
+  render();
+}
+
+function shouldShowInstallBanner() {
+  if (!deferredInstallPrompt) return false;
+  if (isStandalone()) return false;
+  try {
+    if (localStorage.getItem(INSTALL_DISMISSED_KEY)) return false;
+  } catch (e) {}
+  return true;
+}
+
+function renderInstallBanner() {
+  if (!shouldShowInstallBanner()) return "";
+  return `
+    <div class="card" id="install-banner">
+      <div>Add this to your home screen for one-tap access, like any other app.</div>
+      <div class="actions-row">
+        <button class="secondary" id="btn-dismiss-install">Not now</button>
+        <button id="btn-install-app">Install</button>
+      </div>
+    </div>
+  `;
 }
 
 const SESSION_KEY = "admin_session";
@@ -2045,12 +2120,17 @@ function renderHome() {
         <div class="who">Logged in as <strong>${escapeHtml(session.name)}</strong> ${renderRightsCard()}</div>
         <button id="btn-logout">Log Out</button>
       </div>
+      ${renderInstallBanner()}
       <h1>${escapeHtml(current.label)}</h1>
       ${renderNav()}
       ${renderSectionBody()}
     </div>
   `);
   wrap.querySelector("#btn-logout").addEventListener("click", logout);
+  const installBtn = wrap.querySelector("#btn-install-app");
+  if (installBtn) installBtn.addEventListener("click", installApp);
+  const dismissInstallBtn = wrap.querySelector("#btn-dismiss-install");
+  if (dismissInstallBtn) dismissInstallBtn.addEventListener("click", dismissInstallBanner);
   wrap.querySelectorAll("[data-section]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.preventDefault();
@@ -2064,6 +2144,12 @@ function renderHome() {
 session = loadSession();
 render();
 if (session) ensureSectionLoaded(section);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
 </script>
 </body>
 </html>
